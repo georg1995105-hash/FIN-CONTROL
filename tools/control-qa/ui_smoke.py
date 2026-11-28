@@ -1,5 +1,6 @@
 """Drive actual Compose screens on Android. All data and CA are synthetic."""
 import pathlib
+import json
 import re
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from fixture import Fixture
+from ui_nodes import find_node, focused_editor
 
 PKG='pro.veor.phantomcontrol'
 OUT=pathlib.Path('control-qa-evidence')
@@ -24,9 +26,8 @@ def node(text,limit=35,enabled=False):
     deadline=time.monotonic()+limit
     while time.monotonic()<deadline:
         try:
-            for n in dump().iter('node'):
-                if (n.get('text')==text or n.get('content-desc')==text) and (not enabled or n.get('enabled')=='true'):
-                    return n
+            n=find_node(dump(),text,actionable=enabled)
+            if n is not None:return n
         except (subprocess.SubprocessError,ET.ParseError):pass
         time.sleep(.5)
     raise AssertionError('Visible element not found: '+text)
@@ -37,13 +38,37 @@ def tap(text):
     adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
     time.sleep(.4)
 
+def wait_editor(value=None,limit=15):
+    deadline=time.monotonic()+limit
+    while time.monotonic()<deadline:
+        try:
+            editor=focused_editor(dump(),value)
+            if editor is not None:return editor
+        except (subprocess.SubprocessError,ET.ParseError):pass
+        time.sleep(.4)
+    raise AssertionError('Expected focused editor/input not found')
+
 def enter(label,value):
     tap(label)
+    wait_editor()
     adb('shell','input','text',value)
+    # Verify the real editor, not another text label or a disabled button's child.
+    if label!='Одноразовый код':wait_editor(value)
     info=adb('shell','dumpsys','input_method').decode(errors='replace')
     if 'mInputShown=true' in info:
         adb('shell','input','keyevent','4')
     time.sleep(.4)
+
+def wait_task(title,limit=30):
+    deadline=time.monotonic()+limit
+    while time.monotonic()<deadline:
+        with server.lock:
+            matches=[dict(t) for t in server.tasks.values() if t['title']==title]
+        if matches:
+            assert len(matches)==1, 'Duplicate synthetic submission: '+title
+            return matches[0]
+        time.sleep(.3)
+    raise AssertionError('Fixture never received: '+title)
 
 def screenshot(name):
     (OUT/(name+'.png')).write_bytes(adb('exec-out','screencap','-p'))
@@ -92,8 +117,10 @@ try:
     # Real Android client, synthetic provider only: independent threads and selected context.
     tap('Чат');node('Без предыдущего контекста')
     enter('Сообщение','qa_chat_one');tap('Отправить')
+    assert wait_task('qa_chat_one')['parent_id'] is None
     node('Продолжение: qa_chat_one',55)
     enter('Сообщение','qa_follow_up');tap('Отправить')
+    assert wait_task('qa_follow_up')['parent_id']==wait_task('qa_chat_one')['id']
     node('Продолжение: qa_follow_up',55)
     with server.lock:
         first=next(t for t in server.tasks.values() if t['title']=='qa_chat_one')
@@ -102,6 +129,8 @@ try:
     tap('Новый диалог');node('Без предыдущего контекста')
     tap('fixture-chat/medium')
     enter('Сообщение','qa_unrelated');tap('Отправить')
+    independent=wait_task('qa_unrelated')
+    assert independent['parent_id'] is None and independent['model']=='fixture-chat/medium'
     node('Продолжение: qa_unrelated',55)
     with server.lock:
         independent=next(t for t in server.tasks.values() if t['title']=='qa_unrelated')
@@ -171,8 +200,13 @@ try:
     print((OUT/'result.txt').read_text())
 except Exception:
     screenshot('failure')
-    try:(OUT/'failure-ui.xml').write_bytes(adb('shell','cat','/sdcard/control-qa.xml'))
+    try:
+        dump()
+        (OUT/'failure-ui.xml').write_bytes(adb('shell','cat','/sdcard/control-qa.xml'))
     except Exception:pass
+    # Synthetic fixture data only; never export tokens, codes or TLS private keys.
+    with server.lock:
+        (OUT/'failure-fixture.json').write_text(json.dumps(list(server.tasks.values()),ensure_ascii=False,indent=2))
     raise
 finally:
     server.shutdown();thread.join();server.server_close()

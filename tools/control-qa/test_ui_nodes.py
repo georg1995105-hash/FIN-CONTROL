@@ -1,0 +1,27 @@
+import unittest
+import xml.etree.ElementTree as ET
+from ui_nodes import find_node, focused_editor
+
+class UiNodesTests(unittest.TestCase):
+    def root(self):
+        return ET.fromstring("""<hierarchy>
+          <node text="Чат" enabled="true" clickable="false" focusable="false"/>
+          <node enabled="true" clickable="true" bounds="[1,2][3,4]"><node text="Чат" enabled="true"/></node>
+          <node enabled="false" clickable="true"><node text="Отправить" enabled="true"/></node>
+          <node enabled="true" clickable="true" bounds="[4,5][6,7]"><node text="Отправить" enabled="true"/></node>
+          <node enabled="true" class="android.widget.EditText" focused="true" text="qa_unrelated"/>
+        </hierarchy>""")
+    def test_action_skips_heading_and_disabled_parent(self):
+        root=self.root()
+        self.assertEqual(find_node(root,'Чат',True).get('bounds'),'[1,2][3,4]')
+        self.assertEqual(find_node(root,'Отправить',True).get('bounds'),'[4,5][6,7]')
+        root.remove(root.findall('node')[3])
+        self.assertIsNone(find_node(root,'Отправить',True))
+    def test_editor_requires_exact_focus_and_text(self):
+        root=self.root()
+        self.assertIsNotNone(focused_editor(root,'qa_unrelated'))
+        self.assertIsNone(focused_editor(root,'qa_other'))
+        root.findall('node')[-1].set('focused','false')
+        self.assertIsNone(focused_editor(root))
+
+if __name__=='__main__':unittest.main()

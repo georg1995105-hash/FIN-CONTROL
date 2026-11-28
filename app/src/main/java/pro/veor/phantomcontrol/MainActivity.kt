@@ -65,6 +65,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var snapshot by mutableStateOf<Snapshot?>(null); private set
     var error by mutableStateOf<String?>(null); private set
     var busy by mutableStateOf(true); private set
+    var refreshing by mutableStateOf(false); private set
     var stale by mutableStateOf(true); private set
     var draft by mutableStateOf("")
     var chatDraft by mutableStateOf("")
@@ -103,8 +104,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     fun startPolling(){
         if(polling?.isActive==true)return
         polling=viewModelScope.launch{
-            if(connected&&!busy)refresh()
-            while(true){delay(if(stale)30000L else 10000L);if(connected&&!busy)refresh()}
+            pollOnce()
+            while(true){delay(if(stale)30000L else 10000L);pollOnce()}
         }
     }
     fun stopPolling(){polling?.cancel();polling=null}
@@ -126,7 +127,20 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         pairingCode=""
         runWork{repository.pair(address,code)}
     }
-    fun refresh(){if(connected)runWork{repository.refresh()}}
+    fun refresh(){if(connected&&!refreshing)runWork{repository.refresh();applyLocal(repository.state.value)}}
+    private suspend fun pollOnce(){
+        if(!connected||busy||refreshing)return
+        refreshing=true
+        val oldError=error
+        val wasStale=stale
+        try{
+            repository.refresh()
+            applyLocal(repository.state.value)
+            if(!busy&&wasStale&&!stale&&error==oldError)error=null
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){if(!busy||(e is ApiHttpException&&e.status==401))reportError(e,true)}
+        finally{refreshing=false}
+    }
     fun selectConversation(parent:Task?){
         if(busy)return
         if(parent!=null&&(parent.kind!="chat"||parent.state!="succeeded"||snapshot?.features?.contains("chat_parent")!=true))return
@@ -145,7 +159,11 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         runWork{
             repository.enqueue(PendingRequest(id,selectedKind,selectedModel,message.trim(),parent))
             if(isChat){chatDraft="";if(snapshot?.features?.contains("chat_parent")==true)pendingChat=id}else draft=""
+            // A background sync can deliver the result before the pending UI ID is assigned.
+            // Reconcile the current value even if StateFlow has already emitted that snapshot.
+            applyLocal(repository.state.value)
             if(connected)repository.refresh()
+            applyLocal(repository.state.value)
         }
     }
     fun discard(id:String){runWork{repository.discard(id);if(pendingChat==id)pendingChat=null}}
@@ -164,15 +182,17 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         viewModelScope.launch{
             val hadSession=connected
             try{action()}catch(e:CancellationException){throw e}
-            catch(e:Exception){
-                error=when{
-                    e is ApiHttpException&&e.status==401 -> if(hadSession)"Сеанс истёк или отозван. Подключитесь снова." else "Код недействителен, использован или истёк. Получите новый код."
-                    e is ApiHttpException&&e.status==409 -> "Состояние задачи изменилось. Обновите список."
-                    e is ApiHttpException -> e.message
-                    e is IllegalStateException&&e.message?.startsWith("Локальный выход")==true -> e.message
-                    else -> "Операция не подтверждена. Сохранённые поручения не удалены."
-                }
-            }finally{busy=false}
+            catch(e:Exception){reportError(e,hadSession)}
+            finally{busy=false}
+        }
+    }
+    private fun reportError(e:Exception,hadSession:Boolean){
+        error=when{
+            e is ApiHttpException&&e.status==401 -> if(hadSession)"Сеанс истёк или отозван. Подключитесь снова." else "Код недействителен, использован или истёк. Получите новый код."
+            e is ApiHttpException&&e.status==409 -> "Состояние задачи изменилось. Обновите список."
+            e is ApiHttpException -> e.message
+            e is IllegalStateException&&e.message?.startsWith("Локальный выход")==true -> e.message
+            else -> "Операция не подтверждена. Сохранённые поручения не удалены."
         }
     }
 }
@@ -208,9 +228,12 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     Column(modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(if(page==0)"PHANTOM CONTROL" else titles[page],style=MaterialTheme.typography.headlineSmall,modifier=Modifier.weight(1f))
-            IconButton(onClick={s.refresh()},enabled=!s.busy && s.connected){Icon(Icons.Filled.Refresh,"Обновить")}
+            IconButton(onClick={s.refresh()},enabled=!s.busy&&!s.refreshing&&s.connected){Icon(Icons.Filled.Refresh,"Обновить")}
         }
-        if(s.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        // Keep controls in the same position while polling and while submitting.
+        Box(Modifier.fillMaxWidth().height(4.dp)){
+            if(s.busy||s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         s.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         if(s.stale)Text("Нет актуальных данных сервера",color=MaterialTheme.colorScheme.onSurfaceVariant)
         val snap=s.snapshot
