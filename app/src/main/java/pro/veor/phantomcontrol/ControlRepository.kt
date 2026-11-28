@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 internal data class LocalView(val origin:String?=null,val connected:Boolean=false,val snapshot:Snapshot?=null,
-    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false)
+    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null)
 
 internal class ControlRepository private constructor(private val context:Context) {
     companion object {
@@ -35,7 +35,7 @@ internal class ControlRepository private constructor(private val context:Context
     private fun publish(){
         val r=record
         mutable.value=LocalView(r?.origin,!damaged&&r?.client()!=null,if(r?.locked==true)null else r?.snapshot,
-            if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh||damaged,damaged,r?.locked==true,syncWarning)
+            if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh||damaged,damaged,r?.locked==true,syncWarning,if(damaged||r?.locked==true)null else r?.composer)
     }
     private fun loadLocked(){
         if(loaded)return
@@ -72,8 +72,9 @@ internal class ControlRepository private constructor(private val context:Context
         val remote=client.snapshot(old.pending.map{it.id})
         require(old?.snapshot?.instanceId==null||old.snapshot.instanceId==remote.instanceId){"Серверный журнал изменился. Автоматическая отправка остановлена."}
         fresh=true
-        save(LocalRecord(origin,client.token,client.expiresAt,OfflinePolicy.reconcile(old?.snapshot,remote),
-            OfflinePolicy.acknowledgeVisible(old?.pending.orEmpty(),remote)))
+        val merged=OfflinePolicy.reconcile(old.snapshot,remote)
+        save(old.copy(token=client.token,expiresAt=client.expiresAt,snapshot=merged,locked=false,
+            pending=OfflinePolicy.acknowledgeVisible(old.pending,remote),composer=old.composer.reconcile(merged.tasks)))
         schedule()
     }
     private fun applyRemote(remote:Snapshot){
@@ -83,7 +84,9 @@ internal class ControlRepository private constructor(private val context:Context
             throw IllegalStateException("Серверный журнал изменился. Автоматическая отправка остановлена.")
         }
         fresh=true
-        save(r.copy(snapshot=OfflinePolicy.reconcile(r.snapshot,remote),pending=OfflinePolicy.acknowledgeVisible(r.pending,remote)))
+        val merged=OfflinePolicy.reconcile(r.snapshot,remote)
+        val pending=OfflinePolicy.acknowledgeVisible(r.pending,remote)
+        save(r.copy(snapshot=merged,pending=pending,composer=r.composer.reconcile(merged.tasks)))
     }
     private fun replacePending(p:PendingRequest){
         val r=checkNotNull(record)
@@ -128,18 +131,31 @@ internal class ControlRepository private constructor(private val context:Context
         }
     }
     suspend fun refresh()=locked{syncLocked();schedule()}
-    suspend fun enqueue(p:PendingRequest)=locked{
+    suspend fun saveDrafts(instance:String,texts:DraftTexts)=locked{
+        check(!damaged)
+        val r=checkNotNull(record)
+        require(!r.locked&&r.snapshot?.instanceId==instance)
+        save(r.copy(composer=r.composer.copy(texts=texts)))
+    }
+    suspend fun selectConversation(parent:String?)=locked{
+        check(!damaged)
+        val r=checkNotNull(record);val snap=checkNotNull(r.snapshot)
+        require(!r.locked&&"chat_parent" in snap.features)
+        require(parent==null||snap.tasks.any{it.id==parent&&it.kind=="chat"&&it.state=="succeeded"})
+        save(r.copy(composer=r.composer.copy(parentId=parent,pendingId=null)))
+    }
+    suspend fun enqueue(p:PendingRequest,texts:DraftTexts)=locked{
         check(!damaged)
         val r=checkNotNull(record);val snap=checkNotNull(r.snapshot)
         require(!r.locked&&OfflinePolicy.maySend(p,snap)&&r.pending.size<20)
         require(r.pending.none{it.id==p.id})
-        save(r.copy(pending=r.pending+p))
+        save(r.copy(pending=r.pending+p,composer=r.composer.enqueue(p,texts,"chat_parent" in snap.features)))
         schedule()
     }
     suspend fun discard(id:String)=locked{
         val r=checkNotNull(record);require(!r.locked)
         val p=r.pending.single{it.id==id};require(!p.attempted)
-        save(r.copy(pending=r.pending.filter{it.id!=id}))
+        save(r.copy(pending=r.pending.filter{it.id!=id},composer=if(r.composer.pendingId==id)r.composer.copy(pendingId=null) else r.composer))
     }
     suspend fun retry(id:String)=locked{
         val r=checkNotNull(record);require(!r.locked)

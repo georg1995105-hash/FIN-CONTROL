@@ -26,9 +26,31 @@ internal data class PendingRequest(
     val sendable get()=!acknowledged&&!blocked
 }
 
+/** Text and conversation identity live in the same encrypted record as the outbox. */
+internal data class DraftTexts(val task:String="",val chat:String="") {
+    init { require(task.length<=4000&&chat.length<=4000) }
+}
+internal data class ComposerState(val texts:DraftTexts=DraftTexts(),val parentId:String?=null,val pendingId:String?=null) {
+    fun enqueue(p:PendingRequest,entered:DraftTexts,history:Boolean):ComposerState {
+        if(p.kind=="chat"){
+            require(pendingId==null&&p.parentId==(if(history)parentId else null)&&entered.chat.trim()==p.title)
+            return copy(texts=entered.copy(chat=""),pendingId=if(history)p.id else null)
+        }
+        require(entered.task.trim()==p.title)
+        return copy(texts=entered.copy(task=""))
+    }
+    fun reconcile(tasks:List<Task>):ComposerState {
+        val result=tasks.firstOrNull{it.id==pendingId&&it.kind=="chat"}?:return this
+        return when(result.state){
+            "succeeded"->copy(parentId=result.id,pendingId=null)
+            "failed","needs_review","cancelled"->copy(pendingId=null)
+            else->this
+        }
+    }
+}
 internal data class LocalRecord(
     val origin:String,val token:String?,val expiresAt:Long,val snapshot:Snapshot?,
-    val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false
+    val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState()
 ) {
     override fun toString()="LocalRecord(redacted)"
     fun client():ControlApi?=token?.takeIf{!locked && expiresAt>System.currentTimeMillis()}?.let{ControlApi.restore(origin,it,expiresAt)}
@@ -78,8 +100,13 @@ private fun JSONObject.pending()=PendingRequest(getString("id"),getString("kind"
     require(UUID.fromString(it.id).toString()==it.id&&it.title.length in 1..4000&&it.kind in setOf("chat","diagnose"))
     require(!it.acknowledged||it.attempted)
 }
+private fun ComposerState.json()=JSONObject().put("task",texts.task).put("chat",texts.chat)
+    .put("parent",parentId?:JSONObject.NULL).put("pending",pendingId?:JSONObject.NULL)
+private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat")),optional("parent"),optional("pending")).also{
+    for(id in listOfNotNull(it.parentId,it.pendingId))require(UUID.fromString(id).toString()==id)
+}
 private fun LocalRecord.json()=JSONObject().put("version",1).put("origin",origin).put("token",token?:JSONObject.NULL).put("expires",expiresAt)
-    .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked)
+    .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked).put("composer",composer.json())
 private fun JSONObject.record():LocalRecord {
     require(getInt("version")==1)
     val pending=getJSONArray("pending").objects().map{it.pending()}
@@ -87,7 +114,7 @@ private fun JSONObject.record():LocalRecord {
     val token=optional("token")
     require(token==null||token.matches(Regex("[A-Za-z0-9_-]{43}")))
     return LocalRecord(ControlEndpoint.normalize(getString("origin")),token,getLong("expires"),
-        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"))
+        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState())
 }
 
 /** Single encrypted, atomically replaced record. No pairing code, plaintext token or backup. */

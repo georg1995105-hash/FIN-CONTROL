@@ -31,6 +31,25 @@ class OfflinePolicyTest {
         val merged=OfflinePolicy.reconcile(snapshot(tasks=listOf(complete,running)),snapshot())
         assertEquals(listOf(complete),merged.tasks)
     }
+    @Test fun draftSubmissionAndContextAreAtomicValues(){
+        val text=DraftTexts("local",request.title)
+        val composer=ComposerState(text)
+        val admitted=composer.enqueue(request,text,true)
+        assertEquals("local",admitted.texts.task)
+        assertEquals("",admitted.texts.chat)
+        assertEquals(request.id,admitted.pendingId)
+        assertTrue(runCatching{admitted.enqueue(request,text,true)}.isFailure)
+        val completed=Task(request.id,"chat","succeeded",request.title,"answer",null,request.model)
+        val next=admitted.reconcile(listOf(completed))
+        assertEquals(request.id,next.parentId)
+        assertNull(next.pendingId)
+        assertEquals(admitted,admitted.reconcile(emptyList()))
+        assertNull(admitted.reconcile(listOf(completed.copy(state="needs_review"))).pendingId)
+        assertTrue(runCatching{next.enqueue(request,text,true)}.isFailure)
+        val local=request.copy(kind="diagnose",title="local")
+        assertEquals(DraftTexts("",request.title),composer.enqueue(local,text,false).texts)
+        assertTrue(runCatching{DraftTexts("x".repeat(4001),"")}.isFailure)
+    }
     @Test fun acknowledgedRequestNeverResent(){
         val p=request.copy(attempted=true,acknowledged=true)
         assertFalse(p.sendable)

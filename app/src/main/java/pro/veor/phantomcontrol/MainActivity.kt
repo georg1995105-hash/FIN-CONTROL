@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancelAndJoin
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -68,8 +69,11 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var refreshing by mutableStateOf(false); private set
     var eventPage by mutableStateOf<TaskEventPage?>(null); private set
     var stale by mutableStateOf(true); private set
-    var draft by mutableStateOf("")
-    var chatDraft by mutableStateOf("")
+    var draft by mutableStateOf(""); private set
+    var chatDraft by mutableStateOf(""); private set
+    var savedDrafts by mutableStateOf(DraftTexts()); private set
+    var draftSaveFailed by mutableStateOf(false); private set
+    var missingChatParent by mutableStateOf(false); private set
     var chatParent by mutableStateOf<Task?>(null); private set
     var pendingChat by mutableStateOf<String?>(null); private set
     var kind by mutableStateOf("diagnose")
@@ -81,6 +85,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var syncWarning by mutableStateOf(false);private set
     private val repository=ControlRepository.get(application)
     private var polling:Job?=null
+    private var draftWrite:Job?=null
+    private var composerJournal:String?=null
     init {
         viewModelScope.launch { repository.state.collect{applyLocal(it)} }
         viewModelScope.launch {
@@ -94,10 +100,20 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         connected=v.connected;stale=v.stale;pending=v.pending
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
         val snap=snapshot
-        if(snap==null){chatParent=null;pendingChat=null;eventPage=null;return}
-        val completed=snap.tasks.firstOrNull{it.id==pendingChat}
-        if(completed?.state=="succeeded"){chatParent=completed;pendingChat=null}
-        else if(completed!=null&&completed.state in setOf("failed","needs_review","cancelled"))pendingChat=null
+        val composer=v.composer
+        if(snap==null||composer==null){
+            chatParent=null;pendingChat=null;missingChatParent=false;eventPage=null
+            if(!v.damaged){draftWrite?.cancel();composerJournal=null;draft="";chatDraft="";savedDrafts=DraftTexts();draftSaveFailed=false}
+            return
+        }
+        if(composerJournal!=snap.instanceId){
+            draftWrite?.cancel();composerJournal=snap.instanceId
+            draft=composer.texts.task;chatDraft=composer.texts.chat;draftSaveFailed=false
+        }
+        savedDrafts=composer.texts
+        chatParent=snap.tasks.firstOrNull{it.id==composer.parentId&&it.kind=="chat"&&it.state=="succeeded"}
+        missingChatParent=composer.parentId!=null&&chatParent==null
+        pendingChat=composer.pendingId
         if(snap.capabilities.none{it.kind==kind})kind=snap.capabilities.firstOrNull()?.kind?:""
         val models=snap.capabilities.firstOrNull{it.kind==kind}?.models.orEmpty()
         if(model !in models)model=models.firstOrNull()?:""
@@ -109,16 +125,37 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             while(true){delay(if(stale)30000L else 10000L);pollOnce()}
         }
     }
-    fun stopPolling(){polling?.cancel();polling=null}
+    fun stopPolling(){polling?.cancel();polling=null;persistDrafts(true)}
+    fun editDraft(isChat:Boolean,text:String){
+        if(busy||storageDamaged||cacheLocked||composerJournal==null||text.length>4000)return
+        if(isChat)chatDraft=text else draft=text
+        persistDrafts()
+    }
+    private fun persistDrafts(immediate:Boolean=false){
+        val instance=composerJournal?:return
+        if(busy||storageDamaged||cacheLocked)return
+        val texts=DraftTexts(draft,chatDraft)
+        draftWrite?.cancel()
+        if(texts==savedDrafts){draftSaveFailed=false;return}
+        draftWrite=viewModelScope.launch{
+            try{
+                if(!immediate)delay(250)
+                repository.saveDrafts(instance,texts)
+                applyLocal(repository.state.value)
+                draftSaveFailed=false
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){draftSaveFailed=true}
+        }
+    }
     fun disconnect(){
         if(busy)return
         runWork{
-            try{repository.clear(true)}finally{if(!repository.state.value.connected){pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null;model=""}}
+            try{draftWrite?.cancelAndJoin();repository.clear(true)}finally{if(!repository.state.value.connected){pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null;model=""}}
         }
     }
     fun clearLocal(){
         if(busy||connected)return
-        runWork{repository.clear(false);origin="";pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null}
+        runWork{draftWrite?.cancelAndJoin();repository.clear(false);origin="";pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null}
     }
     fun connect(){
         if(busy||connected||storageDamaged)return
@@ -145,11 +182,12 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     fun selectConversation(parent:Task?){
         if(busy)return
         if(parent!=null&&(parent.kind!="chat"||parent.state!="succeeded"||snapshot?.features?.contains("chat_parent")!=true))return
-        chatParent=parent;pendingChat=null
+        runWork{repository.selectConversation(parent?.id);applyLocal(repository.state.value)}
     }
     fun canQueue(selectedKind:String,selectedModel:String):Boolean {
         val snap=snapshot?:return false
         return !storageDamaged&&!cacheLocked&&pending.size<20&&OfflinePolicy.durable(snap)&&
+            (selectedKind!="chat"||!missingChatParent)&&
             selectedKind in setOf("chat","diagnose")&&snap.capabilities.any{it.kind==selectedKind&&selectedModel in it.models}
     }
     fun submit(selectedKind:String,selectedModel:String){
@@ -158,16 +196,16 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         val parent=if(isChat&&snapshot?.features?.contains("chat_parent")==true)chatParent?.id else null
         val id=UUID.randomUUID().toString()
         runWork{
-            repository.enqueue(PendingRequest(id,selectedKind,selectedModel,message.trim(),parent))
-            if(isChat){chatDraft="";if(snapshot?.features?.contains("chat_parent")==true)pendingChat=id}else draft=""
-            // A background sync can deliver the result before the pending UI ID is assigned.
-            // Reconcile the current value even if StateFlow has already emitted that snapshot.
+            draftWrite?.cancelAndJoin()
+            repository.enqueue(PendingRequest(id,selectedKind,selectedModel,message.trim(),parent),DraftTexts(draft,chatDraft))
+            if(isChat)chatDraft="" else draft=""
             applyLocal(repository.state.value)
+            draftSaveFailed=false
             if(connected)repository.refresh()
             applyLocal(repository.state.value)
         }
     }
-    fun discard(id:String){runWork{repository.discard(id);if(pendingChat==id)pendingChat=null}}
+    fun discard(id:String){runWork{repository.discard(id);applyLocal(repository.state.value)}}
     fun retry(id:String){runWork{repository.retry(id);if(connected)repository.refresh()}}
     fun openEvents(task:Task,after:Long=0){
         if(!connected||busy||stale||snapshot?.features?.contains("task_events_v1")!=true)return
@@ -289,7 +327,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                     val supportsHistory=snap?.features?.contains("chat_parent")==true
                     if(isChat && supportsHistory){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Text(if(s.chatParent==null)"Без предыдущего контекста" else "Продолжение: "+s.chatParent!!.title.take(80),modifier=Modifier.weight(1f))
+                            Text(if(s.missingChatParent)"Предыдущий диалог недоступен. Выберите диалог или начните новый." else if(s.chatParent==null)"Без предыдущего контекста" else "Продолжение: "+s.chatParent!!.title.take(80),modifier=Modifier.weight(1f))
                             OutlinedButton(onClick={s.selectConversation(null)},enabled=!s.busy){Text("Новый диалог")}
                         }
                         Text("В контекст входят до шести предыдущих ответов выбранного диалога.",style=MaterialTheme.typography.bodySmall)
@@ -302,7 +340,11 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                     Text("Исполнитель")
                     selected.models.forEach{m-> FilterChip(m==s.model,{s.model=m},{Text(modelLabel(m))},enabled=!s.busy)}
                     val message=if(isChat)s.chatDraft else s.draft
-                    OutlinedTextField(message,{if(isChat)s.chatDraft=it else s.draft=it},Modifier.fillMaxWidth(),label={Text(if(isChat)"Сообщение" else "Поручение")},minLines=3,enabled=!s.busy)
+                    OutlinedTextField(message,{s.editDraft(isChat,it)},Modifier.fillMaxWidth(),label={Text(if(isChat)"Сообщение" else "Поручение")},minLines=3,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked)
+                    if(message.isNotEmpty()){
+                        val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
+                        Text(if(s.draftSaveFailed)"Черновик не сохранён" else if(message==saved)"Черновик сохранён" else "Сохранение черновика…",style=MaterialTheme.typography.bodySmall)
+                    }
                     Button(onClick={s.submit(selected.kind,s.model)},enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&s.canQueue(selected.kind,s.model)&&(!isChat||s.pendingChat==null)){Text(if(s.stale||!s.connected)"Сохранить поручение" else if(isChat)"Отправить" else "Запустить")}
                 }
                 Text(if(page==2)"История диалогов" else "История задач",style=MaterialTheme.typography.titleLarge)
@@ -367,7 +409,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 var confirmClear by remember { mutableStateOf(false) }
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Button(onClick={s.connect()},enabled=!s.busy&&!s.connected&&!s.storageDamaged){Text("Подключить")}
-                    OutlinedButton(onClick={if(s.pending.isEmpty())s.disconnect() else confirmClear=true},enabled=!s.busy&&s.connected){Text("Выйти")}
+                    OutlinedButton(onClick={if(s.pending.isEmpty()&&s.draft.isEmpty()&&s.chatDraft.isEmpty())s.disconnect() else confirmClear=true},enabled=!s.busy&&s.connected){Text("Выйти")}
                 }
                 if(!s.connected&&(s.hasLocalData||s.storageDamaged))TextButton(onClick={confirmClear=true},enabled=!s.busy){Text("Удалить локальные данные")}
                 if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Удалить локальные данные?")},text={Text("Сохранённые на телефоне данные и неотправленные поручения будут удалены. Серверные задачи не отменяются.")},confirmButton={TextButton(onClick={confirmClear=false;if(s.connected)s.disconnect()else s.clearLocal()}){Text("Удалить")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Отмена")}})

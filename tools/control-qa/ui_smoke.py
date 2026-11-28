@@ -104,6 +104,10 @@ try:
     tap('Задачи')
     node('Штатная диагностика')
     enter('Поручение','qa_readonly')
+    node('Черновик сохранён')
+    adb('shell','am','force-stop',PKG);start()
+    tap('Задачи');node('qa_readonly');node('Черновик сохранён')
+    with server.lock:assert not server.tasks
     tap('Запустить')
     node('qa_readonly');node('Завершено',45)
     node('Диагностика выполнена без изменений')
@@ -129,10 +133,17 @@ try:
     tap('Задачи');node('qa_readonly')
     # Real Android client, synthetic provider only: independent threads and selected context.
     tap('Чат');node('Без предыдущего контекста')
-    enter('Сообщение','qa_chat_one');tap('Отправить')
+    enter('Сообщение','qa_chat_one');node('Черновик сохранён')
+    adb('shell','am','force-stop',PKG);start()
+    tap('Чат');node('qa_chat_one');node('Черновик сохранён')
+    with server.lock:assert not any(t['title']=='qa_chat_one' for t in server.tasks.values())
+    tap('Отправить')
     assert wait_task('qa_chat_one')['parent_id'] is None
     node('Продолжение: qa_chat_one',55)
-    enter('Сообщение','qa_follow_up');tap('Отправить')
+    enter('Сообщение','qa_follow_up');node('Черновик сохранён')
+    adb('shell','am','force-stop',PKG);start()
+    tap('Чат');node('Продолжение: qa_chat_one');node('qa_follow_up');node('Черновик сохранён')
+    tap('Отправить')
     assert wait_task('qa_follow_up')['parent_id']==wait_task('qa_chat_one')['id']
     node('Продолжение: qa_follow_up',55)
     with server.lock:
