@@ -68,6 +68,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var busy by mutableStateOf(true); private set
     var refreshing by mutableStateOf(false); private set
     var eventPage by mutableStateOf<TaskEventPage?>(null); private set
+    var historyKind by mutableStateOf<String?>(null); private set
+    var historyPages by mutableStateOf<List<TaskHistoryPage>>(emptyList()); private set
     var stale by mutableStateOf(true); private set
     var composerInput by mutableStateOf(DraftTexts()); private set
     val draft get()=composerInput.task
@@ -97,12 +99,12 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     private fun applyLocal(v:LocalView){
         v.origin?.let{origin=it};hasLocalData=v.origin!=null;storageDamaged=v.damaged;cacheLocked=v.locked;syncWarning=v.syncWarning
-        connected=v.connected;stale=v.stale;pending=v.pending
+        connected=v.connected;stale=v.stale;pending=v.pending;historyPages=v.history
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
         val snap=snapshot
         val composer=v.composer
         if(snap==null||composer==null){
-            chatParent=null;pendingChat=null;missingChatParent=false;eventPage=null
+            chatParent=null;pendingChat=null;missingChatParent=false;eventPage=null;historyKind=null
             if(!v.damaged){draftWrite?.cancel();composerJournal=null;composerInput=DraftTexts();savedDrafts=DraftTexts();draftSaveFailed=false;draftSaving=false}
             return
         }
@@ -216,6 +218,20 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     fun discard(id:String){runWork{repository.discard(id);applyLocal(repository.state.value)}}
     fun retry(id:String){runWork{repository.retry(id);if(connected)repository.refresh()}}
+    fun openHistory(kind:String){
+        if(busy||storageDamaged||cacheLocked||snapshot?.features?.contains("task_history_v1")!=true)return
+        historyKind=kind
+        if(connected&&!stale)loadHistory(kind,null)
+    }
+    fun loadHistory(kind:String,before:String?){
+        if(busy||!connected||stale||historyKind!=kind)return
+        runWork{repository.history(kind,before);applyLocal(repository.state.value)}
+    }
+    fun closeHistory(){if(!busy)historyKind=null}
+    fun chooseHistoryConversation(task:Task){
+        if(busy||historyKind!="chat"||task.kind!="chat"||task.state!="succeeded")return
+        runWork{repository.selectConversation(task.id);applyLocal(repository.state.value);historyKind=null}
+    }
     fun openEvents(task:Task,after:Long=0){
         if(!connected||busy||stale||snapshot?.features?.contains("task_events_v1")!=true)return
         runWork{
@@ -264,6 +280,36 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     var page by rememberSaveable { mutableIntStateOf(0) }
     BackHandler(page!=0){page=0}
     val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.List,Icons.Filled.Settings,Icons.Filled.Refresh)
+    val historyKind=s.historyKind
+    if(historyKind!=null){
+        val history=s.historyPages.firstOrNull{it.kind==historyKind}
+        AlertDialog(onDismissRequest={s.closeHistory()},title={Text("Серверная история")},
+            text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                if(s.stale||!s.connected)Text("Сохранённая страница — нет связи с сервером.")
+                if(history==null)Text(if(s.busy)"Загрузка…" else "Страница ещё не сохранена.")
+                else{
+                    Text("Записей на странице: "+history.tasks.size,style=MaterialTheme.typography.bodySmall)
+                    if(history.tasks.isEmpty())Text("Завершённых задач нет.")
+                    key(history.before){
+                        history.tasks.forEach{task->
+                            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Text(task.title,style=MaterialTheme.typography.titleMedium)
+                                Text(statusLabel(task.state))
+                                task.model?.let{Text(modelLabel(it),style=MaterialTheme.typography.bodySmall)}
+                                if(task.result.isNotBlank())Text(task.result)
+                                if(task.kind=="chat"&&task.state=="succeeded"&&s.snapshot?.features?.contains("chat_parent")==true)
+                                    TextButton(onClick={s.chooseHistoryConversation(task)},enabled=!s.busy){Text("Продолжить диалог")}
+                            }}
+                        }
+                    }
+                }
+            }},
+            confirmButton={TextButton(onClick={s.closeHistory()},enabled=!s.busy){Text("Закрыть")}},
+            dismissButton={Row {
+                if(history?.before!=null||history==null)TextButton(onClick={s.loadHistory(historyKind,null)},enabled=!s.busy&&s.connected&&!s.stale){Text("К началу")}
+                if(history?.hasMore==true)TextButton(onClick={s.loadHistory(historyKind,history.nextBefore)},enabled=!s.busy&&s.connected&&!s.stale){Text("Далее")}
+            }})
+    }
     val events=s.eventPage
     if(events!=null)AlertDialog(
         onDismissRequest={s.closeEvents()},
@@ -359,7 +405,11 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                     }
                     Button(onClick={selectedModel?.let{s.submit(selectedKind,it)}},enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&selectedModel!=null&&s.canQueue(selectedKind,selectedModel)&&(!isChat||s.pendingChat==null)){Text(if(s.stale||!s.connected)"Сохранить поручение" else if(isChat)"Отправить" else "Запустить")}
                 }
-                Text(if(page==2)"История диалогов" else "История задач",style=MaterialTheme.typography.titleLarge)
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(if(page==2)"История диалогов" else "История задач",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+                    if(snap?.features?.contains("task_history_v1")==true)
+                        TextButton(onClick={s.openHistory(if(page==2)"chat" else "diagnose")},enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked){Text("Вся история")}
+                }
                 val tasks=snap?.tasks.orEmpty().filter{if(page==2)it.kind=="chat" else it.kind!="chat"}
                 if(tasks.isEmpty())Text("Задач нет.")
                 tasks.forEach{t->

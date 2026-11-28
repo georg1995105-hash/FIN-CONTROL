@@ -1,5 +1,5 @@
 import unittest
-from fixture import advance_tasks, recent_tasks, task_record
+from fixture import advance_tasks, recent_tasks, task_record, terminal_history
 
 def task(ident,state,updated,due):
     return dict(id=ident,kind='diagnose',title=ident,state=state,updated=updated,due=due,result='')
@@ -23,5 +23,17 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(len(recent_tasks(rows)),40)
         self.assertEqual(recent_tasks(rows)[0]['id'],'paused')
         self.assertEqual(rows['paused']['state'],'paused')
+
+    def test_terminal_history_pagination(self):
+        rows={str(i):task(str(i),'succeeded',i,i) for i in range(85)}
+        rows['paused']=task('paused','paused',0,1)
+        first=terminal_history(rows,'diagnose',None)
+        second=terminal_history(rows,'diagnose',first['next_before'])
+        third=terminal_history(rows,'diagnose',second['next_before'])
+        self.assertEqual([r['id'] for r in first['tasks']+second['tasks']+third['tasks']],[str(i) for i in reversed(range(85))])
+        self.assertTrue(first['has_more'])
+        self.assertFalse(third['has_more'])
+        self.assertIsNone(third['next_before'])
+        with self.assertRaises(ValueError):terminal_history(rows,'diagnose','paused')
 
 if __name__=='__main__':unittest.main()

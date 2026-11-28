@@ -27,6 +27,16 @@ def task_record(task):
 def recent_tasks(tasks):
     return [task_record(t) for t in sorted(tasks.values(),key=lambda t:(t['state'] not in ('queued','running','paused'),-t['updated'],t['id']))[:40]]
 
+def terminal_history(tasks,kind,before):
+    if kind not in ('chat','diagnose'):raise ValueError('Invalid kind')
+    rows=sorted((t for t in tasks.values() if t['kind']==kind and t['state'] in ('succeeded','failed','needs_review','cancelled')),key=lambda t:(-t['updated'],t['id']))
+    if before is not None:
+        index=next((i for i,t in enumerate(rows) if t['id']==before),None)
+        if index is None:raise ValueError('Invalid cursor')
+        rows=rows[index+1:]
+    page=rows[:40]
+    return {'tasks':[task_record(t) for t in page],'has_more':len(rows)>40,'next_before':page[-1]['id'] if len(rows)>40 else None}
+
 class Fixture(ThreadingHTTPServer):
     daemon_threads=True
     def __init__(self,cert,key):
@@ -55,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1'],'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
+                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1'],'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
             if self.path=='/v1/tasks':
                 advance_tasks(self.server.tasks,time.monotonic())
                 return self.respond(200,{'tasks':recent_tasks(self.server.tasks),'instance_id':self.server.instance_id})
@@ -80,6 +90,12 @@ class Handler(BaseHTTPRequestHandler):
                 ids=b.get('ids')
                 if not isinstance(ids,list) or not 1<=len(ids)<=20:return self.respond(400,{})
                 return self.respond(200,{'tasks':[task_record(self.server.tasks[i]) for i in ids if i in self.server.tasks],'instance_id':self.server.instance_id})
+            if self.path=='/v1/tasks/history':
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                if set(b)!={'kind','before','instance_id'}:return self.respond(400,{})
+                try:page=terminal_history(self.server.tasks,b['kind'],b['before'])
+                except ValueError:return self.respond(400,{})
+                return self.respond(200,{'instance_id':self.server.instance_id,**page})
             if self.path=='/v1/tasks/events':
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 task=self.server.tasks.get(b.get('id'))

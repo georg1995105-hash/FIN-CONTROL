@@ -96,6 +96,14 @@ class ControlApi private constructor(origin: String, internal val token: String?
         }else null
         return Snapshot(services, caps, recent+extra, s.optString("observed_at"), s.getString("autopilot"),features,instance,assessment)
     }
+    fun history(kind:String,instanceId:String,before:String?):TaskHistoryPage {
+        require(kind in setOf("chat","diagnose")&&java.util.UUID.fromString(instanceId).toString()==instanceId)
+        require(before==null||java.util.UUID.fromString(before).toString()==before)
+        val body=request("/v1/tasks/history",JSONObject().put("kind",kind).put("instance_id",instanceId).put("before",before?:JSONObject.NULL))
+        require(body.getString("instance_id")==instanceId&&body.has("next_before"))
+        val next=if(body.isNull("next_before"))null else body.getString("next_before")
+        return TaskHistoryPage(kind,before,tasks(body),next,body.getBoolean("has_more")).validate()
+    }
     fun events(id:String,instanceId:String,after:Long=0):TaskEventPage {
         require(java.util.UUID.fromString(id).toString()==id&&java.util.UUID.fromString(instanceId).toString()==instanceId&&after>=0)
         val body=request("/v1/tasks/events",JSONObject().put("id",id).put("instance_id",instanceId).put("after",after))

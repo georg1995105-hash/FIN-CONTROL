@@ -62,19 +62,19 @@ internal data class ComposerState(val texts:DraftTexts=DraftTexts(),val parentId
 }
 internal data class LocalRecord(
     val origin:String,val token:String?,val expiresAt:Long,val snapshot:Snapshot?,
-    val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState()
+    val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState(),val history:List<TaskHistoryPage> = emptyList()
 ) {
     override fun toString()="LocalRecord(redacted)"
     fun client():ControlApi?=token?.takeIf{!locked && expiresAt>System.currentTimeMillis()}?.let{ControlApi.restore(origin,it,expiresAt)}
 }
 
 internal object OfflinePolicy {
-    fun reconcile(previous:Snapshot?,remote:Snapshot):Snapshot {
+    fun reconcile(previous:Snapshot?,remote:Snapshot,pinnedParent:String?=null):Snapshot {
         require(previous?.instanceId==null || previous.instanceId==remote.instanceId){"Серверный журнал изменился."}
         val live=remote.tasks.map{it.id}.toSet()
         val terminal=setOf("succeeded","failed","needs_review","cancelled")
         val archived=previous?.tasks.orEmpty().filter{it.id !in live && it.state in terminal}
-        return remote.copy(tasks=(remote.tasks+archived).distinctBy{it.id}.take(120))
+        return remote.copy(tasks=(remote.tasks+archived.sortedBy{if(it.id==pinnedParent)0 else 1}).distinctBy{it.id}.take(120))
     }
     fun durable(s:Snapshot?)=s?.instanceId!=null && "durable_outbox_v1" in s.features
     fun acknowledgeVisible(pending:List<PendingRequest>,remote:Snapshot):List<PendingRequest> {
@@ -118,16 +118,24 @@ private fun ComposerState.json()=JSONObject().put("task",texts.task).put("chat",
 private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat"),optional("taskKind"),optional("taskModel"),optional("chatModel")),optional("parent"),optional("pending")).also{
     for(id in listOfNotNull(it.parentId,it.pendingId))require(UUID.fromString(id).toString()==id)
 }
+private fun Task.historyJson()=JSONObject().put("id",id).put("kind",kind).put("state",state).put("title",title).put("result",result)
+    .put("parent",parentId?:JSONObject.NULL).put("model",model?:JSONObject.NULL)
+private fun JSONObject.historyTask()=Task(getString("id"),getString("kind"),getString("state"),getString("title"),getString("result"),optional("parent"),optional("model"))
+private fun TaskHistoryPage.json()=JSONObject().put("kind",kind).put("before",before?:JSONObject.NULL)
+    .put("tasks",array(tasks.map{it.historyJson()})).put("next",nextBefore?:JSONObject.NULL).put("more",hasMore)
+private fun JSONObject.historyPage()=TaskHistoryPage(getString("kind"),optional("before"),getJSONArray("tasks").objects().map{it.historyTask()},optional("next"),getBoolean("more")).validate()
 private fun LocalRecord.json()=JSONObject().put("version",1).put("origin",origin).put("token",token?:JSONObject.NULL).put("expires",expiresAt)
-    .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked).put("composer",composer.json())
+    .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked).put("composer",composer.json()).put("history",array(history.map{it.json()}))
 private fun JSONObject.record():LocalRecord {
     require(getInt("version")==1)
     val pending=getJSONArray("pending").objects().map{it.pending()}
     require(pending.size<=20&&pending.map{it.id}.distinct().size==pending.size)
     val token=optional("token")
     require(token==null||token.matches(Regex("[A-Za-z0-9_-]{43}")))
+    val history=optJSONArray("history")?.objects()?.map{it.historyPage()}.orEmpty()
+    require(history.size<=2&&history.distinctBy{it.kind}.size==history.size)
     return LocalRecord(ControlEndpoint.normalize(getString("origin")),token,getLong("expires"),
-        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState())
+        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history)
 }
 
 /** Single encrypted, atomically replaced record. No pairing code, plaintext token or backup. */

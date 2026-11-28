@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 internal data class LocalView(val origin:String?=null,val connected:Boolean=false,val snapshot:Snapshot?=null,
-    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null)
+    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList())
 
 internal class ControlRepository private constructor(private val context:Context) {
     companion object {
@@ -35,7 +35,8 @@ internal class ControlRepository private constructor(private val context:Context
     private fun publish(){
         val r=record
         mutable.value=LocalView(r?.origin,!damaged&&r?.client()!=null,if(r?.locked==true)null else r?.snapshot,
-            if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh||damaged,damaged,r?.locked==true,syncWarning,if(damaged||r?.locked==true)null else r?.composer)
+            if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh||damaged,damaged,r?.locked==true,syncWarning,if(damaged||r?.locked==true)null else r?.composer,
+            if(damaged||r?.locked==true)emptyList() else r?.history.orEmpty())
     }
     private fun loadLocked(){
         if(loaded)return
@@ -72,7 +73,7 @@ internal class ControlRepository private constructor(private val context:Context
         val remote=client.snapshot(old.pending.map{it.id})
         require(old?.snapshot?.instanceId==null||old.snapshot.instanceId==remote.instanceId){"Серверный журнал изменился. Автоматическая отправка остановлена."}
         fresh=true
-        val merged=OfflinePolicy.reconcile(old.snapshot,remote)
+        val merged=OfflinePolicy.reconcile(old.snapshot,remote,old.composer.parentId)
         val pending=OfflinePolicy.acknowledgeVisible(old.pending,remote)
         save(old.copy(token=client.token,expiresAt=client.expiresAt,snapshot=merged,locked=false,
             pending=pending,composer=old.composer.reconcile(remote.tasks,pending)))
@@ -85,7 +86,7 @@ internal class ControlRepository private constructor(private val context:Context
             throw IllegalStateException("Серверный журнал изменился. Автоматическая отправка остановлена.")
         }
         fresh=true
-        val merged=OfflinePolicy.reconcile(r.snapshot,remote)
+        val merged=OfflinePolicy.reconcile(r.snapshot,remote,r.composer.parentId)
         val pending=OfflinePolicy.acknowledgeVisible(r.pending,remote)
         save(r.copy(snapshot=merged,pending=pending,composer=r.composer.reconcile(remote.tasks,pending)))
     }
@@ -142,8 +143,11 @@ internal class ControlRepository private constructor(private val context:Context
         check(!damaged)
         val r=checkNotNull(record);val snap=checkNotNull(r.snapshot)
         require(!r.locked&&"chat_parent" in snap.features)
-        require(parent==null||snap.tasks.any{it.id==parent&&it.kind=="chat"&&it.state=="succeeded"})
-        save(r.copy(composer=r.composer.copy(parentId=parent,pendingId=null)))
+        val selected=if(parent==null)null else snap.tasks.firstOrNull{it.id==parent}
+            ?:r.history.firstOrNull{it.kind=="chat"}?.tasks?.firstOrNull{it.id==parent}
+        require(parent==null||selected?.let{it.kind=="chat"&&it.state=="succeeded"}==true)
+        val pinned=if(selected!=null&&snap.tasks.none{it.id==selected.id})snap.copy(tasks=snap.tasks.take(119)+selected) else snap
+        save(r.copy(snapshot=pinned,composer=r.composer.copy(parentId=parent,pendingId=null)))
     }
     suspend fun enqueue(p:PendingRequest,texts:DraftTexts)=locked{
         check(!damaged)
@@ -162,6 +166,19 @@ internal class ControlRepository private constructor(private val context:Context
         val r=checkNotNull(record);require(!r.locked)
         val p=r.pending.single{it.id==id};require(p.blocked&&!p.acknowledged)
         replacePending(p.copy(blocked=false));schedule()
+    }
+    suspend fun history(kind:String,before:String?)=locked{
+        check(!damaged)
+        val r=checkNotNull(record);val snap=checkNotNull(r.snapshot)
+        require(!r.locked&&"task_history_v1" in snap.features)
+        val client=checkNotNull(r.client())
+        try{
+            val page=client.history(kind,checkNotNull(snap.instanceId),before)
+            save(r.copy(history=r.history.filter{it.kind!=kind}+page))
+        }catch(e:ApiHttpException){
+            if(e.status==401||e.status==409)try{syncLocked()}catch(_:Exception){}
+            throw e
+        }
     }
     suspend fun events(id:String,after:Long)=locked{
         check(!damaged)

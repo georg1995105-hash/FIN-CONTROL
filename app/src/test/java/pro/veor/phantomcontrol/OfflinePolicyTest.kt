@@ -61,6 +61,21 @@ class OfflinePolicyTest {
         assertEquals(request.model,ComposerState(text).enqueue(request,text,true).texts.chatModel)
         assertEquals("first",DraftTexts().modelFor("chat",listOf("first","second")))
     }
+    @Test fun historyPageRejectsWrongKindCursorAndDuplicates(){
+        val rows=(1..40).map{Task(UUID.randomUUID().toString(),"chat","succeeded","old $it","answer",null,request.model)}
+        val before=UUID.randomUUID().toString()
+        val page=TaskHistoryPage("chat",before,rows,rows.last().id,true)
+        assertEquals(page,page.validate())
+        assertTrue(runCatching{page.copy(tasks=rows.dropLast(1)+rows.first()).validate()}.isFailure)
+        assertTrue(runCatching{page.copy(nextBefore=before).validate()}.isFailure)
+        assertTrue(runCatching{page.copy(kind="diagnose").validate()}.isFailure)
+        assertTrue(runCatching{page.copy(tasks=rows.dropLast(1)+rows.last().copy(state="running")).validate()}.isFailure)
+        val pinned=rows.last()
+        val old=(1..119).map{Task(UUID.randomUUID().toString(),"chat","succeeded","archived","answer",null,request.model)}+pinned
+        val merged=OfflinePolicy.reconcile(snapshot(tasks=old),snapshot(tasks=rows.take(20)),pinned.id)
+        assertEquals(120,merged.tasks.size)
+        assertTrue(merged.tasks.any{it.id==pinned.id})
+    }
     @Test fun acknowledgedRequestNeverResent(){
         val p=request.copy(attempted=true,acknowledged=true)
         assertFalse(p.sendable)

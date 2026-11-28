@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import xml.etree.ElementTree as ET
 from fixture import Fixture
 from ui_nodes import find_node, focused_editor
@@ -251,6 +252,29 @@ try:
     node('Диагностика выполнена без изменений',45)
     with server.lock:assert sum(t['title']=='qa_offline' for t in server.tasks.values())==1
     screenshot('06-offline-recovery')
+    # Older server history, beyond the recent list, and its encrypted offline page.
+    with server.lock:
+        for i in range(45):
+            ident=str(uuid.uuid4())
+            server.tasks[ident]=dict(id=ident,kind='chat',model='fixture-chat/medium',parent_id=None,state='succeeded',title='history_%02d'%i,result='Old synthetic result',due=0,updated=-i,events=[])
+    tap('Чат')
+    for _ in range(5):
+        try:node('Вся история',5,enabled=True);break
+        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+    tap('Вся история');node('Серверная история');node('Записей на странице: 40',45)
+    tap('Далее');node('history_37',45);node('Записей на странице: 8')
+    screenshot('09-server-history')
+    tap('Закрыть')
+    with server.lock:server.online=False
+    adb('shell','am','force-stop',PKG);start()
+    tap('Чат')
+    for _ in range(5):
+        try:node('Вся история',5,enabled=True);break
+        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+    tap('Вся история');node('Сохранённая страница — нет связи с сервером.');node('history_37')
+    screenshot('10-offline-history')
+    tap('Закрыть')
+    with server.lock:server.online=True
     tap('Главная')
     with server.lock:server.token=None
     tap('Обновить')
