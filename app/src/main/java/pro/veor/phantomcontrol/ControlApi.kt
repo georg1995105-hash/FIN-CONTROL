@@ -61,7 +61,11 @@ class ControlApi private constructor(origin: String, internal val token: String?
         } finally { c.disconnect() }
     }
     private fun objects(a: JSONArray): List<JSONObject> = (0 until a.length()).map { a.getJSONObject(it) }
-    fun snapshot(): Snapshot {
+    private fun tasks(body:JSONObject):List<Task> = objects(body.getJSONArray("tasks")).map {
+        Task(it.getString("id"), it.getString("kind"), it.getString("state"), it.getString("title"), it.optString("result"), if(it.isNull("parent_id")) null else it.getString("parent_id"),if(it.isNull("model"))null else it.getString("model"))
+    }
+    fun snapshot(known:List<String> = emptyList()): Snapshot {
+        require(known.size<=20&&known.distinct().size==known.size&&known.all{java.util.UUID.fromString(it).toString()==it})
         val s = request("/v1/status")
         require(s.getInt("version") == 1) { "Несовместимый API." }
         val services = objects(s.getJSONArray("services")).map { ServiceStatus(it.getString("name"), it.getString("state"), it.optString("detail")) }
@@ -69,14 +73,21 @@ class ControlApi private constructor(origin: String, internal val token: String?
             val a = it.getJSONArray("models")
             Capability(it.getString("kind"), (0 until a.length()).map { j -> a.getString(j) })
         }
-        val tasks = objects(request("/v1/tasks").getJSONArray("tasks")).map {
-            Task(it.getString("id"), it.getString("kind"), it.getString("state"), it.getString("title"), it.optString("result"), if(it.isNull("parent_id")) null else it.getString("parent_id"),if(it.isNull("model"))null else it.getString("model"))
-        }
         val flags=s.optJSONArray("features")
         val features=if(flags==null) emptySet() else (0 until flags.length()).map { flags.getString(it) }.toSet()
         val instance=s.optString("instance_id", "").ifBlank{null}
         require(instance==null || java.util.UUID.fromString(instance).toString()==instance)
-        return Snapshot(services, caps, tasks, s.optString("observed_at"), s.getString("autopilot"),features,instance)
+        val listed=request("/v1/tasks")
+        val lookup="task_lookup_v1" in features
+        if(lookup)require(instance!=null&&listed.getString("instance_id")==instance){"Серверный журнал изменился."}
+        val recent=tasks(listed)
+        val missing=known.filter{id->recent.none{it.id==id}}
+        val extra=if(lookup&&missing.isNotEmpty()){
+            val found=request("/v1/tasks/lookup",JSONObject().put("ids",JSONArray(missing)).put("instance_id",instance))
+            require(found.getString("instance_id")==instance)
+            tasks(found).also{items->require(items.size==items.distinctBy{it.id}.size&&items.all{it.id in missing})}
+        }else emptyList()
+        return Snapshot(services, caps, recent+extra, s.optString("observed_at"), s.getString("autopilot"),features,instance)
     }
     fun submit(id: String, kind: String, model: String, title: String, parentId:String?=null,instanceId:String?=null): String {
         val body=JSONObject().put("request_id", id).put("kind", kind).put("model", model).put("title", title)

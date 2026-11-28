@@ -271,7 +271,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                                 TextButton(onClick={s.selectConversation(t);scope.launch{scroll.animateScrollTo(0)}},enabled=!s.busy){Text("Продолжить")}
                             val local=s.pending.firstOrNull{it.id==t.id}
                             if(local!=null&&!local.attempted)TextButton(onClick={s.discard(t.id)},enabled=!s.busy){Text("Удалить локальное поручение")}
-                            if(local?.blocked==true)TextButton(onClick={s.retry(t.id)},enabled=!s.busy){Text("Повторить отправку")}
+                            if(local?.blocked==true&&!local.acknowledged)TextButton(onClick={s.retry(t.id)},enabled=!s.busy){Text("Повторить отправку")}
                             if(local==null&&t.state in setOf("queued","paused")&&snap?.features?.contains("cancel_queued")==true)
                                 OutlinedButton(onClick={s.cancel(t)},enabled=!s.busy&&!s.stale&&s.connected){Text("Отменить")}
                             if(local==null&&t.state in setOf("queued","paused")&&snap?.features?.contains("pause_queued")==true)

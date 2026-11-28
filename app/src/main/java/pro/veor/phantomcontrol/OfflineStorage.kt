@@ -22,7 +22,7 @@ internal data class PendingRequest(
         blocked -> "needs_review"
         acknowledged -> "sent_waiting"
         else -> "waiting_connection"
-    },title,if(blocked)"Отправка остановлена. Проверьте доступность исполнителя и очередь." else "",parentId,model)
+    },title,if(blocked&&acknowledged)"Сервер подтвердил приём, но запись не найдена или не совпадает. Повтор запрещён." else if(blocked)"Отправка остановлена. Проверьте доступность исполнителя и очередь." else "",parentId,model)
     val sendable get()=!acknowledged&&!blocked
 }
 
@@ -48,7 +48,7 @@ internal object OfflinePolicy {
         return pending.mapNotNull{p->
             val t=tasks[p.id]
             when{
-                t==null -> p
+                t==null -> if(p.acknowledged&&"task_lookup_v1" in remote.features)p.copy(blocked=true) else p
                 t.kind==p.kind&&t.model==p.model&&t.title==p.title&&t.parentId==p.parentId -> null
                 else -> p.copy(blocked=true)
             }

@@ -37,14 +37,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1'],'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
+                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1'],'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
             if self.path=='/v1/tasks':
                 now=time.monotonic();items=[]
                 for task in self.server.tasks.values():
                     r={k:v for k,v in task.items() if k!='due'}
                     if task['state'] not in ('cancelled','paused') and now>=task['due']:r.update(state='succeeded',result='Тестовый ответ' if task['kind']=='chat' else 'Диагностика выполнена без изменений')
                     items.append(r)
-                return self.respond(200,{'tasks':items})
+                return self.respond(200,{'tasks':items,'instance_id':self.server.instance_id})
             return self.respond(404,{})
     def do_POST(self):
         try:
@@ -60,6 +60,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():return self.respond(401,{})
             if self.path=='/v1/session/revoke':
                 self.server.token=None;return self.respond(200,{'revoked':True})
+            if self.path=='/v1/tasks/lookup':
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                ids=b.get('ids')
+                if not isinstance(ids,list) or not 1<=len(ids)<=20:return self.respond(400,{})
+                return self.respond(200,{'tasks':[{k:v for k,v in self.server.tasks[i].items() if k!='due'} for i in ids if i in self.server.tasks],'instance_id':self.server.instance_id})
             if self.path=='/v1/tasks/cancel':
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 task=self.server.tasks.get(b.get('id'))

@@ -47,9 +47,10 @@ internal class ControlRepository private constructor(private val context:Context
         if(record!=r)try{store.write(r);record=r}catch(e:Exception){damaged=true;fresh=false;publish();throw e}
         publish()
     }
+    private fun needsSync(r:LocalRecord)=r.pending.any{it.sendable||it.acknowledged&&!it.blocked&&r.snapshot?.features?.contains("task_lookup_v1")==true}
     private fun schedule(){
         val r=record?:return
-        if(damaged||r.client()==null||r.pending.none{it.sendable})return
+        if(damaged||r.client()==null||!needsSync(r))return
         // A scheduler error cannot undo a durable enqueue or cause a new request ID.
         syncWarning=try{
             scheduler.getPendingJob(JOB)==null&&scheduler.schedule(JobInfo.Builder(JOB,ComponentName(context,ControlSyncJob::class.java))
@@ -68,7 +69,7 @@ internal class ControlRepository private constructor(private val context:Context
         // A first enrollment can retain its token even if the first status request fails.
         // Existing cached data cannot be unlocked until the original journal is verified.
         if(old==null){save(LocalRecord(origin,client.token,client.expiresAt,null));syncLocked();schedule();return@locked}
-        val remote=client.snapshot()
+        val remote=client.snapshot(old.pending.map{it.id})
         require(old?.snapshot?.instanceId==null||old.snapshot.instanceId==remote.instanceId){"Серверный журнал изменился. Автоматическая отправка остановлена."}
         fresh=true
         save(LocalRecord(origin,client.token,client.expiresAt,OfflinePolicy.reconcile(old?.snapshot,remote),
@@ -92,7 +93,7 @@ internal class ControlRepository private constructor(private val context:Context
         check(!damaged)
         val client=record?.client()?:run{fresh=false;publish();return false}
         try{
-            applyRemote(client.snapshot())
+            applyRemote(client.snapshot(checkNotNull(record).pending.map{it.id}))
             var sent=false
             for(original in checkNotNull(record).pending.filter{it.sendable}.take(4)){
                 val current=checkNotNull(record)
@@ -113,9 +114,9 @@ internal class ControlRepository private constructor(private val context:Context
                     throw e
                 }
             }
-            if(sent)applyRemote(client.snapshot())
+            if(sent)applyRemote(client.snapshot(checkNotNull(record).pending.map{it.id}))
             fresh=true;publish()
-            return checkNotNull(record).pending.any{it.sendable}
+            return needsSync(checkNotNull(record))
         }catch(e:Exception){
             fresh=false
             if(e is ApiHttpException&&e.status==401){
@@ -164,8 +165,8 @@ internal class ControlRepository private constructor(private val context:Context
         if(failure)throw IllegalStateException("Локальный выход выполнен. Отзыв на сервере не подтверждён.")
     }
     suspend fun backgroundSync():Boolean=locked{
-        if(damaged||record?.client()==null||record?.pending?.none{it.sendable}!=false)return@locked false
-        try{syncLocked()}catch(_:Exception){record?.client()!=null&&record?.pending?.any{it.sendable}==true}
+        if(damaged||record?.client()==null||record?.let{needsSync(it)}!=true)return@locked false
+        try{syncLocked()}catch(_:Exception){record?.client()!=null&&record?.let{needsSync(it)}==true}
     }
 }
 

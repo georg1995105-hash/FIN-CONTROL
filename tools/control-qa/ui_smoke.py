@@ -20,19 +20,19 @@ def dump():
     adb('shell','uiautomator','dump','/sdcard/control-qa.xml',timeout=20)
     return ET.fromstring(adb('shell','cat','/sdcard/control-qa.xml'))
 
-def node(text,limit=35):
+def node(text,limit=35,enabled=False):
     deadline=time.monotonic()+limit
     while time.monotonic()<deadline:
         try:
             for n in dump().iter('node'):
-                if n.get('text')==text or n.get('content-desc')==text:
+                if (n.get('text')==text or n.get('content-desc')==text) and (not enabled or n.get('enabled')=='true'):
                     return n
         except (subprocess.SubprocessError,ET.ParseError):pass
         time.sleep(.5)
     raise AssertionError('Visible element not found: '+text)
 
 def tap(text):
-    n=node(text)
+    n=node(text,enabled=True)
     x1,y1,x2,y2=map(int,re.findall(r'\d+',n.get('bounds')))
     adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
     time.sleep(.4)
@@ -117,7 +117,21 @@ try:
     for _ in range(3):
         try:node('Приостановить',4);break
         except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
-    tap('Приостановить');node('Приостановлено');tap('Возобновить');node('В очереди')
+    tap('Приостановить');node('Приостановлено')
+    with server.lock:
+        assert next(t for t in server.tasks.values() if t['title']=='qa_cancel')['state']=='paused'
+    tap('Возобновить')
+    node('Приостановить',enabled=True)
+    with server.lock:
+        assert next(t for t in server.tasks.values() if t['title']=='qa_cancel')['state']=='queued'
+    # State text can move above the viewport as buttons appear/disappear.
+    for _ in range(3):
+        try:node('В очереди',4);break
+        except AssertionError:adb('shell','input','swipe','500','650','500','1050','300')
+    else:raise AssertionError('Resumed state label not visible')
+    for _ in range(3):
+        try:node('Отменить',4,enabled=True);break
+        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
     tap('Отменить');node('Отменено')
     with server.lock:
         assert next(t for t in server.tasks.values() if t['title']=='qa_cancel')['state']=='cancelled'
@@ -132,6 +146,7 @@ try:
     adb('shell','am','force-stop',PKG);start()
     node('Тест платежей');node('Данные устарели')
     tap('Задачи');node('qa_offline');node('Ожидает связи')
+    tap('Главная')
     with server.lock:server.online=True;server.drop_once=True
     tap('Обновить')
     # The fixture has accepted the UUID even though response is a 503.
@@ -141,7 +156,7 @@ try:
             if any(t['title']=='qa_offline' for t in server.tasks.values()):break
         time.sleep(.5)
     else:raise AssertionError('Durable outbox never reached server')
-    tap('Обновить');node('qa_offline')
+    tap('Обновить');tap('Задачи');node('qa_offline')
     with server.lock:assert sum(t['title']=='qa_offline' for t in server.tasks.values())==1
     screenshot('06-offline-recovery')
     tap('Главная')
@@ -154,5 +169,10 @@ try:
     node('Подключите персональный сервер управления.')
     (OUT/'result.txt').write_text('PASS: actual Android UI; invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
     print((OUT/'result.txt').read_text())
+except Exception:
+    screenshot('failure')
+    try:(OUT/'failure-ui.xml').write_bytes(adb('shell','cat','/sdcard/control-qa.xml'))
+    except Exception:pass
+    raise
 finally:
     server.shutdown();thread.join();server.server_close()
