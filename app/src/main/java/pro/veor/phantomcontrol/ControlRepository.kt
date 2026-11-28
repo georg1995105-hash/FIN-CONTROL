@@ -73,8 +73,9 @@ internal class ControlRepository private constructor(private val context:Context
         require(old?.snapshot?.instanceId==null||old.snapshot.instanceId==remote.instanceId){"Серверный журнал изменился. Автоматическая отправка остановлена."}
         fresh=true
         val merged=OfflinePolicy.reconcile(old.snapshot,remote)
+        val pending=OfflinePolicy.acknowledgeVisible(old.pending,remote)
         save(old.copy(token=client.token,expiresAt=client.expiresAt,snapshot=merged,locked=false,
-            pending=OfflinePolicy.acknowledgeVisible(old.pending,remote),composer=old.composer.reconcile(merged.tasks)))
+            pending=pending,composer=old.composer.reconcile(remote.tasks,pending)))
         schedule()
     }
     private fun applyRemote(remote:Snapshot){
@@ -86,7 +87,7 @@ internal class ControlRepository private constructor(private val context:Context
         fresh=true
         val merged=OfflinePolicy.reconcile(r.snapshot,remote)
         val pending=OfflinePolicy.acknowledgeVisible(r.pending,remote)
-        save(r.copy(snapshot=merged,pending=pending,composer=r.composer.reconcile(merged.tasks)))
+        save(r.copy(snapshot=merged,pending=pending,composer=r.composer.reconcile(remote.tasks,pending)))
     }
     private fun replacePending(p:PendingRequest){
         val r=checkNotNull(record)

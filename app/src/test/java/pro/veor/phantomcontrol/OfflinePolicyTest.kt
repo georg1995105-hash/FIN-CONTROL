@@ -40,6 +40,7 @@ class OfflinePolicyTest {
         assertEquals(request.id,admitted.pendingId)
         assertTrue(runCatching{admitted.enqueue(request,text,true)}.isFailure)
         val completed=Task(request.id,"chat","succeeded",request.title,"answer",null,request.model)
+        assertEquals(admitted,admitted.reconcile(listOf(completed),listOf(request.copy(blocked=true))))
         val next=admitted.reconcile(listOf(completed))
         assertEquals(request.id,next.parentId)
         assertNull(next.pendingId)

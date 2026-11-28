@@ -73,6 +73,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var chatDraft by mutableStateOf(""); private set
     var savedDrafts by mutableStateOf(DraftTexts()); private set
     var draftSaveFailed by mutableStateOf(false); private set
+    var draftSaving by mutableStateOf(false); private set
     var missingChatParent by mutableStateOf(false); private set
     var chatParent by mutableStateOf<Task?>(null); private set
     var pendingChat by mutableStateOf<String?>(null); private set
@@ -103,12 +104,12 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         val composer=v.composer
         if(snap==null||composer==null){
             chatParent=null;pendingChat=null;missingChatParent=false;eventPage=null
-            if(!v.damaged){draftWrite?.cancel();composerJournal=null;draft="";chatDraft="";savedDrafts=DraftTexts();draftSaveFailed=false}
+            if(!v.damaged){draftWrite?.cancel();composerJournal=null;draft="";chatDraft="";savedDrafts=DraftTexts();draftSaveFailed=false;draftSaving=false}
             return
         }
         if(composerJournal!=snap.instanceId){
             draftWrite?.cancel();composerJournal=snap.instanceId
-            draft=composer.texts.task;chatDraft=composer.texts.chat;draftSaveFailed=false
+            draft=composer.texts.task;chatDraft=composer.texts.chat;draftSaveFailed=false;draftSaving=false
         }
         savedDrafts=composer.texts
         chatParent=snap.tasks.firstOrNull{it.id==composer.parentId&&it.kind=="chat"&&it.state=="succeeded"}
@@ -135,16 +136,20 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         val instance=composerJournal?:return
         if(busy||storageDamaged||cacheLocked)return
         val texts=DraftTexts(draft,chatDraft)
-        draftWrite?.cancel()
-        if(texts==savedDrafts){draftSaveFailed=false;return}
+        val previous=draftWrite
+        val inFlight=previous?.isActive==true||draftSaving
+        previous?.cancel()
+        if(texts==savedDrafts&&!inFlight){draftSaveFailed=false;return}
+        draftSaving=true;draftSaveFailed=false
         draftWrite=viewModelScope.launch{
             try{
+                previous?.join()
                 if(!immediate)delay(250)
                 repository.saveDrafts(instance,texts)
                 applyLocal(repository.state.value)
-                draftSaveFailed=false
+                draftSaveFailed=false;draftSaving=false
             }catch(e:CancellationException){throw e}
-            catch(_:Exception){draftSaveFailed=true}
+            catch(_:Exception){draftSaveFailed=true;draftSaving=false}
         }
     }
     fun disconnect(){
@@ -200,7 +205,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             repository.enqueue(PendingRequest(id,selectedKind,selectedModel,message.trim(),parent),DraftTexts(draft,chatDraft))
             if(isChat)chatDraft="" else draft=""
             applyLocal(repository.state.value)
-            draftSaveFailed=false
+            draftSaveFailed=false;draftSaving=false
             if(connected)repository.refresh()
             applyLocal(repository.state.value)
         }
@@ -230,7 +235,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             val hadSession=connected
             try{action()}catch(e:CancellationException){throw e}
             catch(e:Exception){reportError(e,hadSession)}
-            finally{busy=false}
+            finally{busy=false;if(draftWrite?.isActive!=true&&(DraftTexts(draft,chatDraft)!=savedDrafts||draftSaving))persistDrafts()}
         }
     }
     private fun reportError(e:Exception,hadSession:Boolean){
@@ -341,9 +346,9 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                     selected.models.forEach{m-> FilterChip(m==s.model,{s.model=m},{Text(modelLabel(m))},enabled=!s.busy)}
                     val message=if(isChat)s.chatDraft else s.draft
                     OutlinedTextField(message,{s.editDraft(isChat,it)},Modifier.fillMaxWidth(),label={Text(if(isChat)"Сообщение" else "Поручение")},minLines=3,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked)
-                    if(message.isNotEmpty()){
-                        val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
-                        Text(if(s.draftSaveFailed)"Черновик не сохранён" else if(message==saved)"Черновик сохранён" else "Сохранение черновика…",style=MaterialTheme.typography.bodySmall)
+                    val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
+                    if(message.isNotEmpty()||message!=saved||s.draftSaving){
+                        Text(if(s.draftSaveFailed)"Черновик не сохранён" else if(message==saved&&!s.draftSaving)"Черновик сохранён" else "Сохранение черновика…",style=MaterialTheme.typography.bodySmall)
                     }
                     Button(onClick={s.submit(selected.kind,s.model)},enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&s.canQueue(selected.kind,s.model)&&(!isChat||s.pendingChat==null)){Text(if(s.stale||!s.connected)"Сохранить поручение" else if(isChat)"Отправить" else "Запустить")}
                 }

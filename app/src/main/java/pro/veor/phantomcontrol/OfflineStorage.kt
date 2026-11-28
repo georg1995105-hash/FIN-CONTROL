@@ -39,7 +39,8 @@ internal data class ComposerState(val texts:DraftTexts=DraftTexts(),val parentId
         require(entered.task.trim()==p.title)
         return copy(texts=entered.copy(task=""))
     }
-    fun reconcile(tasks:List<Task>):ComposerState {
+    fun reconcile(tasks:List<Task>,unresolved:List<PendingRequest> = emptyList()):ComposerState {
+        if(unresolved.any{it.id==pendingId})return this
         val result=tasks.firstOrNull{it.id==pendingId&&it.kind=="chat"}?:return this
         return when(result.state){
             "succeeded"->copy(parentId=result.id,pendingId=null)
