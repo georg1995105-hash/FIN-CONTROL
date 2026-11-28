@@ -39,6 +39,19 @@ def tap(text):
     adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
     time.sleep(.4)
 
+def tap_task_events():
+    # The single diagnostic card can move below the viewport when the offline
+    # status/error banner appears. Keep the actual button and event assertions.
+    for attempt in range(5):
+        try:
+            node('Этапы',4,enabled=True)
+            tap('Этапы')
+            return
+        except AssertionError:
+            if attempt==4:raise
+            adb('shell','input','swipe','500','1500','500','650','400')
+            time.sleep(.4)
+
 def wait_editor(value=None,limit=15):
     deadline=time.monotonic()+limit
     while time.monotonic()<deadline:
@@ -140,10 +153,7 @@ try:
     node('qa_readonly');node('Завершено',45)
     node('Диагностика выполнена без изменений')
     screenshot('02-task-result')
-    for _ in range(4):
-        try:node('Этапы',4,enabled=True);break
-        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
-    tap('Этапы');node('Этапы выполнения')
+    tap_task_events();node('Этапы выполнения')
     node('Вызов исполнителя начат')
     node('Завершено')
     screenshot('08-task-events')
@@ -160,11 +170,11 @@ try:
     node('Сеанс активен. Срок действия до 12 часов.')
     tap('Задачи');node('qa_readonly')
     # Fetch a verified event page after re-enrollment, then prove encrypted offline persistence.
-    tap('Этапы');node('Вызов исполнителя начат');tap('Закрыть')
+    tap_task_events();node('Вызов исполнителя начат');tap('Закрыть')
     with server.lock:server.online=False
     adb('shell','am','force-stop',PKG);start()
     tap('Задачи');node('Нет актуальных данных сервера');node('qa_readonly')
-    tap('Этапы');node('Сохранённые этапы — нет связи с сервером.');node('Вызов исполнителя начат')
+    tap_task_events();node('Сохранённые этапы — нет связи с сервером.');node('Вызов исполнителя начат')
     screenshot('11-offline-events');tap('Закрыть')
     with server.lock:server.online=True
     tap('Обновить');node('qa_readonly')
