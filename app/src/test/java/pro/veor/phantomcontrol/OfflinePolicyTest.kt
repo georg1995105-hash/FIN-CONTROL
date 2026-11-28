@@ -51,6 +51,16 @@ class OfflinePolicyTest {
         assertEquals(DraftTexts("",request.title),composer.enqueue(local,text,false).texts)
         assertTrue(runCatching{DraftTexts("x".repeat(4001),"")}.isFailure)
     }
+    @Test fun chosenExecutorsNeverSilentlyFallback(){
+        val text=DraftTexts(task="local",chat=request.title).withChoice("diagnose","local-readonly").withChoice("chat",request.model)
+        assertEquals(request.model,text.modelFor("chat",listOf("new/medium")))
+        assertEquals("local-readonly",text.modelFor("diagnose",listOf("another")))
+        assertTrue(text.matches(request))
+        assertFalse(text.matches(request.copy(model="new/medium")))
+        assertTrue(runCatching{ComposerState(text).enqueue(request.copy(model="new/medium"),text,true)}.isFailure)
+        assertEquals(request.model,ComposerState(text).enqueue(request,text,true).texts.chatModel)
+        assertEquals("first",DraftTexts().modelFor("chat",listOf("first","second")))
+    }
     @Test fun acknowledgedRequestNeverResent(){
         val p=request.copy(attempted=true,acknowledged=true)
         assertFalse(p.sendable)

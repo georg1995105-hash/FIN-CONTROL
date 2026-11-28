@@ -133,18 +133,21 @@ try:
     tap('Задачи');node('qa_readonly')
     # Real Android client, synthetic provider only: independent threads and selected context.
     tap('Чат');node('Без предыдущего контекста')
+    tap('fixture-chat/medium')
     enter('Сообщение','qa_chat_one');node('Черновик сохранён')
     adb('shell','am','force-stop',PKG);start()
     tap('Чат');node('qa_chat_one');node('Черновик сохранён')
     with server.lock:assert not any(t['title']=='qa_chat_one' for t in server.tasks.values())
     tap('Отправить')
     assert wait_task('qa_chat_one')['parent_id'] is None
+    assert wait_task('qa_chat_one')['model']=='fixture-chat/medium'
     node('Продолжение: qa_chat_one',55)
     enter('Сообщение','qa_follow_up');node('Черновик сохранён')
     adb('shell','am','force-stop',PKG);start()
     tap('Чат');node('Продолжение: qa_chat_one');node('qa_follow_up');node('Черновик сохранён')
     tap('Отправить')
     assert wait_task('qa_follow_up')['parent_id']==wait_task('qa_chat_one')['id']
+    assert wait_task('qa_follow_up')['model']=='fixture-chat/medium'
     node('Продолжение: qa_follow_up',55)
     with server.lock:
         first=next(t for t in server.tasks.values() if t['title']=='qa_chat_one')

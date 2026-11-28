@@ -2,7 +2,7 @@ name: PHANTOM CONTROL Android HTTPS device contract
 on:
   push:
     branches: [work/phantom-control-20261128]
-    paths: ["tools/control-qa/**", ".github/workflows/phantom-control-device.yml"]
+    paths: ["app/**", "tools/control-qa/**", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", ".github/workflows/phantom-control-device.yml"]
   workflow_dispatch:
 permissions:
   contents: read

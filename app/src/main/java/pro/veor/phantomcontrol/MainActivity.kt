@@ -69,16 +69,15 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var refreshing by mutableStateOf(false); private set
     var eventPage by mutableStateOf<TaskEventPage?>(null); private set
     var stale by mutableStateOf(true); private set
-    var draft by mutableStateOf(""); private set
-    var chatDraft by mutableStateOf(""); private set
+    var composerInput by mutableStateOf(DraftTexts()); private set
+    val draft get()=composerInput.task
+    val chatDraft get()=composerInput.chat
     var savedDrafts by mutableStateOf(DraftTexts()); private set
     var draftSaveFailed by mutableStateOf(false); private set
     var draftSaving by mutableStateOf(false); private set
     var missingChatParent by mutableStateOf(false); private set
     var chatParent by mutableStateOf<Task?>(null); private set
     var pendingChat by mutableStateOf<String?>(null); private set
-    var kind by mutableStateOf("diagnose")
-    var model by mutableStateOf("")
     var pending by mutableStateOf<List<PendingRequest>>(emptyList());private set
     var hasLocalData by mutableStateOf(false);private set
     var storageDamaged by mutableStateOf(false);private set
@@ -104,20 +103,17 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         val composer=v.composer
         if(snap==null||composer==null){
             chatParent=null;pendingChat=null;missingChatParent=false;eventPage=null
-            if(!v.damaged){draftWrite?.cancel();composerJournal=null;draft="";chatDraft="";savedDrafts=DraftTexts();draftSaveFailed=false;draftSaving=false}
+            if(!v.damaged){draftWrite?.cancel();composerJournal=null;composerInput=DraftTexts();savedDrafts=DraftTexts();draftSaveFailed=false;draftSaving=false}
             return
         }
         if(composerJournal!=snap.instanceId){
             draftWrite?.cancel();composerJournal=snap.instanceId
-            draft=composer.texts.task;chatDraft=composer.texts.chat;draftSaveFailed=false;draftSaving=false
+            composerInput=composer.texts;draftSaveFailed=false;draftSaving=false
         }
         savedDrafts=composer.texts
         chatParent=snap.tasks.firstOrNull{it.id==composer.parentId&&it.kind=="chat"&&it.state=="succeeded"}
         missingChatParent=composer.parentId!=null&&chatParent==null
         pendingChat=composer.pendingId
-        if(snap.capabilities.none{it.kind==kind})kind=snap.capabilities.firstOrNull()?.kind?:""
-        val models=snap.capabilities.firstOrNull{it.kind==kind}?.models.orEmpty()
-        if(model !in models)model=models.firstOrNull()?:""
     }
     fun startPolling(){
         if(polling?.isActive==true)return
@@ -127,15 +123,22 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         }
     }
     fun stopPolling(){polling?.cancel();polling=null;persistDrafts(true)}
-    fun editDraft(isChat:Boolean,text:String){
+    fun editDraft(isChat:Boolean,text:String,kind:String,model:String?){
         if(busy||storageDamaged||cacheLocked||composerJournal==null||text.length>4000)return
-        if(isChat)chatDraft=text else draft=text
+        val changed=if(isChat)composerInput.copy(chat=text) else composerInput.copy(task=text)
+        composerInput=if(model!=null&&model.length in 1..200&&kind.length in 1..200)changed.withChoice(kind,model) else changed
+        persistDrafts()
+    }
+    fun chooseExecutor(kind:String,model:String){
+        if(busy||storageDamaged||cacheLocked||composerJournal==null||kind.length !in 1..200||model.length !in 1..200)return
+        if(snapshot?.capabilities?.any{it.kind==kind&&model in it.models}!=true)return
+        composerInput=composerInput.withChoice(kind,model)
         persistDrafts()
     }
     private fun persistDrafts(immediate:Boolean=false){
         val instance=composerJournal?:return
         if(busy||storageDamaged||cacheLocked)return
-        val texts=DraftTexts(draft,chatDraft)
+        val texts=composerInput
         val previous=draftWrite
         val inFlight=previous?.isActive==true||draftSaving
         previous?.cancel()
@@ -155,12 +158,12 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     fun disconnect(){
         if(busy)return
         runWork{
-            try{draftWrite?.cancelAndJoin();repository.clear(true)}finally{if(!repository.state.value.connected){pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null;model=""}}
+            try{draftWrite?.cancelAndJoin();repository.clear(true)}finally{if(!repository.state.value.connected){pairingCode="";composerInput=DraftTexts();chatParent=null;pendingChat=null}}
         }
     }
     fun clearLocal(){
         if(busy||connected)return
-        runWork{draftWrite?.cancelAndJoin();repository.clear(false);origin="";pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null}
+        runWork{draftWrite?.cancelAndJoin();repository.clear(false);origin="";pairingCode="";composerInput=DraftTexts();chatParent=null;pendingChat=null}
     }
     fun connect(){
         if(busy||connected||storageDamaged)return
@@ -202,8 +205,9 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         val id=UUID.randomUUID().toString()
         runWork{
             draftWrite?.cancelAndJoin()
-            repository.enqueue(PendingRequest(id,selectedKind,selectedModel,message.trim(),parent),DraftTexts(draft,chatDraft))
-            if(isChat)chatDraft="" else draft=""
+            val entered=composerInput.withChoice(selectedKind,selectedModel)
+            repository.enqueue(PendingRequest(id,selectedKind,selectedModel,message.trim(),parent),entered)
+            composerInput=if(isChat)entered.copy(chat="") else entered.copy(task="")
             applyLocal(repository.state.value)
             draftSaveFailed=false;draftSaving=false
             if(connected)repository.refresh()
@@ -235,7 +239,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             val hadSession=connected
             try{action()}catch(e:CancellationException){throw e}
             catch(e:Exception){reportError(e,hadSession)}
-            finally{busy=false;if(draftWrite?.isActive!=true&&(DraftTexts(draft,chatDraft)!=savedDrafts||draftSaving))persistDrafts()}
+            finally{busy=false;if(draftWrite?.isActive!=true&&(composerInput!=savedDrafts||draftSaving))persistDrafts()}
         }
     }
     private fun reportError(e:Exception,hadSession:Boolean){
@@ -326,9 +330,10 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 val available=snap?.capabilities.orEmpty().filter{if(page==2)it.kind=="chat" else it.kind!="chat"}
                 if(available.isEmpty())Text("Сервер пока не предоставил доступного исполнителя.")
                 else{
-                    val selected=available.firstOrNull{it.kind==s.kind} ?: available.first()
-                    LaunchedEffect(selected.kind){s.kind=selected.kind;if(s.model !in selected.models)s.model=selected.models.firstOrNull()?:""}
                     val isChat=page==2
+                    val selectedKind=if(isChat)"chat" else s.composerInput.taskKind?:available.first().kind
+                    val selected=available.firstOrNull{it.kind==selectedKind}
+                    val selectedModel=s.composerInput.modelFor(selectedKind,selected?.models.orEmpty())
                     val supportsHistory=snap?.features?.contains("chat_parent")==true
                     if(isChat && supportsHistory){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -340,17 +345,19 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                     }
                     if(!isChat){
                         Text("Тип задачи")
-                        available.forEach{c-> FilterChip(c.kind==s.kind,{s.kind=c.kind;s.model=c.models.firstOrNull()?:""},{Text(kindLabel(c.kind))},enabled=!s.busy)}
+                        available.forEach{c-> FilterChip(c.kind==selectedKind,{if(c.kind!=selectedKind)c.models.firstOrNull()?.let{s.chooseExecutor(c.kind,it)}},{Text(kindLabel(c.kind))},enabled=!s.busy)}
                     }
                     Text("Исполнитель")
-                    selected.models.forEach{m-> FilterChip(m==s.model,{s.model=m},{Text(modelLabel(m))},enabled=!s.busy)}
+                    selected?.models.orEmpty().forEach{m-> FilterChip(m==selectedModel,{s.chooseExecutor(selectedKind,m)},{Text(modelLabel(m))},enabled=!s.busy)}
+                    if(selected==null||selectedModel==null||selectedModel !in selected.models)
+                        Text("Выбранный исполнитель недоступен. Выберите доступного исполнителя.",color=MaterialTheme.colorScheme.error)
                     val message=if(isChat)s.chatDraft else s.draft
-                    OutlinedTextField(message,{s.editDraft(isChat,it)},Modifier.fillMaxWidth(),label={Text(if(isChat)"Сообщение" else "Поручение")},minLines=3,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked)
+                    OutlinedTextField(message,{s.editDraft(isChat,it,selectedKind,selectedModel)},Modifier.fillMaxWidth(),label={Text(if(isChat)"Сообщение" else "Поручение")},minLines=3,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked)
                     val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
                     if(message.isNotEmpty()||message!=saved||s.draftSaving){
                         Text(if(s.draftSaveFailed)"Черновик не сохранён" else if(message==saved&&!s.draftSaving)"Черновик сохранён" else "Сохранение черновика…",style=MaterialTheme.typography.bodySmall)
                     }
-                    Button(onClick={s.submit(selected.kind,s.model)},enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&s.canQueue(selected.kind,s.model)&&(!isChat||s.pendingChat==null)){Text(if(s.stale||!s.connected)"Сохранить поручение" else if(isChat)"Отправить" else "Запустить")}
+                    Button(onClick={selectedModel?.let{s.submit(selectedKind,it)}},enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&selectedModel!=null&&s.canQueue(selectedKind,selectedModel)&&(!isChat||s.pendingChat==null)){Text(if(s.stale||!s.connected)"Сохранить поручение" else if(isChat)"Отправить" else "Запустить")}
                 }
                 Text(if(page==2)"История диалогов" else "История задач",style=MaterialTheme.typography.titleLarge)
                 val tasks=snap?.tasks.orEmpty().filter{if(page==2)it.kind=="chat" else it.kind!="chat"}

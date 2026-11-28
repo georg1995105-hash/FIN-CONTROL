@@ -27,11 +27,22 @@ internal data class PendingRequest(
 }
 
 /** Text and conversation identity live in the same encrypted record as the outbox. */
-internal data class DraftTexts(val task:String="",val chat:String="") {
-    init { require(task.length<=4000&&chat.length<=4000) }
+internal data class DraftTexts(val task:String="",val chat:String="",val taskKind:String?=null,
+    val taskModel:String?=null,val chatModel:String?=null) {
+    init {
+        require(task.length<=4000&&chat.length<=4000)
+        require(listOfNotNull(taskKind,taskModel,chatModel).all{it.length in 1..200})
+    }
+    fun withChoice(kind:String,model:String)=if(kind=="chat")copy(chatModel=model) else copy(taskKind=kind,taskModel=model)
+    /** A removed configured model remains selected but unavailable, never silently replaced. */
+    fun modelFor(kind:String,available:List<String>):String? =
+        (if(kind=="chat")chatModel else taskModel.takeIf{taskKind==kind})?:available.firstOrNull()
+    fun matches(p:PendingRequest)=if(p.kind=="chat")chatModel==null||chatModel==p.model
+        else (taskKind==null||taskKind==p.kind)&&(taskModel==null||taskModel==p.model)
 }
 internal data class ComposerState(val texts:DraftTexts=DraftTexts(),val parentId:String?=null,val pendingId:String?=null) {
     fun enqueue(p:PendingRequest,entered:DraftTexts,history:Boolean):ComposerState {
+        require(entered.matches(p))
         if(p.kind=="chat"){
             require(pendingId==null&&p.parentId==(if(history)parentId else null)&&entered.chat.trim()==p.title)
             return copy(texts=entered.copy(chat=""),pendingId=if(history)p.id else null)
@@ -102,8 +113,9 @@ private fun JSONObject.pending()=PendingRequest(getString("id"),getString("kind"
     require(!it.acknowledged||it.attempted)
 }
 private fun ComposerState.json()=JSONObject().put("task",texts.task).put("chat",texts.chat)
+    .put("taskKind",texts.taskKind?:JSONObject.NULL).put("taskModel",texts.taskModel?:JSONObject.NULL).put("chatModel",texts.chatModel?:JSONObject.NULL)
     .put("parent",parentId?:JSONObject.NULL).put("pending",pendingId?:JSONObject.NULL)
-private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat")),optional("parent"),optional("pending")).also{
+private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat"),optional("taskKind"),optional("taskModel"),optional("chatModel")),optional("parent"),optional("pending")).also{
     for(id in listOfNotNull(it.parentId,it.pendingId))require(UUID.fromString(id).toString()==id)
 }
 private fun LocalRecord.json()=JSONObject().put("version",1).put("origin",origin).put("token",token?:JSONObject.NULL).put("expires",expiresAt)
