@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 internal data class LocalView(val origin:String?=null,val connected:Boolean=false,val snapshot:Snapshot?=null,
-    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList())
+    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList())
 
 internal class ControlRepository private constructor(private val context:Context) {
     companion object {
@@ -36,7 +36,8 @@ internal class ControlRepository private constructor(private val context:Context
         val r=record
         mutable.value=LocalView(r?.origin,!damaged&&r?.client()!=null,if(r?.locked==true)null else r?.snapshot,
             if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh||damaged,damaged,r?.locked==true,syncWarning,if(damaged||r?.locked==true)null else r?.composer,
-            if(damaged||r?.locked==true)emptyList() else r?.history.orEmpty())
+            if(damaged||r?.locked==true)emptyList() else r?.history.orEmpty(),
+            if(damaged||r?.locked==true)emptyList() else r?.eventPages.orEmpty())
     }
     private fun loadLocked(){
         if(loaded)return
@@ -183,9 +184,13 @@ internal class ControlRepository private constructor(private val context:Context
     suspend fun events(id:String,after:Long)=locked{
         check(!damaged)
         val r=checkNotNull(record);val snap=checkNotNull(r.snapshot)
-        require("task_events_v1" in snap.features&&snap.tasks.any{it.id==id}&&r.pending.none{it.id==id})
+        require(!r.locked&&"task_events_v1" in snap.features&&r.pending.none{it.id==id})
+        require(snap.tasks.any{it.id==id}||r.history.any{p->p.tasks.any{it.id==id}}||r.eventPages.any{it.page.id==id})
         val client=checkNotNull(r.client())
-        try{client.events(id,checkNotNull(snap.instanceId),after)}
+        try{
+            val page=client.events(id,checkNotNull(snap.instanceId),after)
+            save(r.copy(eventPages=retainEventPage(r.eventPages,CachedTaskEvents(after,page))))
+        }
         catch(e:ApiHttpException){
             if(e.status==401||e.status==409){
                 try{syncLocked()}catch(_:Exception){}

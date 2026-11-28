@@ -159,6 +159,15 @@ try:
     enter('Одноразовый код',server.issue());tap('Подключить')
     node('Сеанс активен. Срок действия до 12 часов.')
     tap('Задачи');node('qa_readonly')
+    # Fetch a verified event page after re-enrollment, then prove encrypted offline persistence.
+    tap('Этапы');node('Вызов исполнителя начат');tap('Закрыть')
+    with server.lock:server.online=False
+    adb('shell','am','force-stop',PKG);start()
+    tap('Задачи');node('Нет актуальных данных сервера');node('qa_readonly')
+    tap('Этапы');node('Сохранённые этапы — нет связи с сервером.');node('Вызов исполнителя начат')
+    screenshot('11-offline-events');tap('Закрыть')
+    with server.lock:server.online=True
+    tap('Обновить');node('qa_readonly')
     # Real Android client, synthetic provider only: independent threads and selected context.
     tap('Чат');node('Без предыдущего контекста')
     tap('Выбрать модель');tap('codex:fixture-01');tap('codex:fixture-01/ultra')

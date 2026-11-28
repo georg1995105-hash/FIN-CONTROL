@@ -67,7 +67,9 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var error by mutableStateOf<String?>(null); private set
     var busy by mutableStateOf(true); private set
     var refreshing by mutableStateOf(false); private set
-    var eventPage by mutableStateOf<TaskEventPage?>(null); private set
+    var eventTaskId by mutableStateOf<String?>(null); private set
+    var eventPages by mutableStateOf<List<CachedTaskEvents>>(emptyList()); private set
+    val currentEvents get()=eventPages.firstOrNull{it.page.id==eventTaskId}
     var historyKind by mutableStateOf<String?>(null); private set
     var historyPages by mutableStateOf<List<TaskHistoryPage>>(emptyList()); private set
     var stale by mutableStateOf(true); private set
@@ -99,12 +101,12 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     private fun applyLocal(v:LocalView){
         v.origin?.let{origin=it};hasLocalData=v.origin!=null;storageDamaged=v.damaged;cacheLocked=v.locked;syncWarning=v.syncWarning
-        connected=v.connected;stale=v.stale;pending=v.pending;historyPages=v.history
+        connected=v.connected;stale=v.stale;pending=v.pending;historyPages=v.history;eventPages=v.eventPages
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
         val snap=snapshot
         val composer=v.composer
         if(snap==null||composer==null){
-            chatParent=null;pendingChat=null;missingChatParent=false;eventPage=null;historyKind=null
+            chatParent=null;pendingChat=null;missingChatParent=false;eventTaskId=null;historyKind=null
             if(!v.damaged){draftWrite?.cancel();composerJournal=null;composerInput=DraftTexts();savedDrafts=DraftTexts();draftSaveFailed=false;draftSaving=false}
             return
         }
@@ -232,14 +234,19 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(busy||historyKind!="chat"||task.kind!="chat"||task.state!="succeeded")return
         runWork{repository.selectConversation(task.id);applyLocal(repository.state.value);historyKind=null}
     }
-    fun openEvents(task:Task,after:Long=0){
-        if(!connected||busy||stale||snapshot?.features?.contains("task_events_v1")!=true)return
-        runWork{
-            val page=repository.events(task.id,after)
-            if(repository.state.value.connected&&!repository.state.value.locked)eventPage=page
-        }
+    fun canOpenEvents(task:Task):Boolean =
+        !busy&&!storageDamaged&&!cacheLocked&&snapshot?.features?.contains("task_events_v1")==true&&
+        pending.none{it.id==task.id}&&((connected&&!stale)||eventPages.any{it.page.id==task.id})
+    fun openEvents(task:Task){
+        if(!canOpenEvents(task))return
+        eventTaskId=task.id
+        if(connected&&!stale)loadEvents(task.id,0)
     }
-    fun closeEvents(){if(!busy)eventPage=null}
+    fun loadEvents(id:String,after:Long){
+        if(busy||!connected||stale||eventTaskId!=id)return
+        runWork{repository.events(id,after);applyLocal(repository.state.value)}
+    }
+    fun closeEvents(){if(!busy)eventTaskId=null}
     fun cancel(task:Task){
         if(!connected||busy||stale||task.state !in setOf("queued","paused"))return
         runWork{repository.transition(task.id,"cancel")}
@@ -289,13 +296,10 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     if(open&&enabled){
         val entries=groups[group]
         AlertDialog(onDismissRequest={open=false},title={Text(if(entries==null)"Модели" else "Уровень рассуждения")},
-            text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            text={key(group){Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 if(entries==null){
-                    groups.forEach{(name,choices)->
-                        OutlinedButton(onClick={group=name},modifier=Modifier.fillMaxWidth()){
-                            Text(name,modifier=Modifier.weight(1f))
-                            Text(choices.size.toString(),style=MaterialTheme.typography.bodySmall)
-                        }
+                    groups.keys.forEach{name->
+                        OutlinedButton(onClick={group=name},modifier=Modifier.fillMaxWidth()){Text(name)}
                     }
                 }else{
                     Text(checkNotNull(group),style=MaterialTheme.typography.titleSmall)
@@ -303,7 +307,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                         FilterChip(profile==selected,{onSelect(profile);open=false},{Text(modelLabel(profile))},modifier=Modifier.fillMaxWidth())
                     }
                 }
-            }},
+            }}},
             confirmButton={TextButton(onClick={open=false}){Text("Закрыть")}},
             dismissButton={if(entries!=null)TextButton(onClick={group=null}){Text("Все модели")}})
     }
@@ -342,21 +346,29 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 if(history?.hasMore==true)TextButton(onClick={s.loadHistory(historyKind,history.nextBefore)},enabled=!s.busy&&s.connected&&!s.stale){Text("Далее")}
             }})
     }
-    val events=s.eventPage
-    if(events!=null)AlertDialog(
+    val eventId=s.eventTaskId
+    val cached=s.currentEvents
+    val events=cached?.page
+    if(eventId!=null)AlertDialog(
         onDismissRequest={s.closeEvents()},
         title={Text("Этапы выполнения")},
         text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Состояние при получении: "+statusLabel(events.state))
-            if(s.stale)Text("Данные могут быть устаревшими")
-            if(events.events.isEmpty())Text("Записи отсутствуют.")
-            events.events.forEach{event->
-                Text(statusLabel(event.state))
-                Text(java.time.Instant.ofEpochSecond(event.at.toLong()).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")),style=MaterialTheme.typography.bodySmall)
+            if(s.stale||!s.connected)Text("Сохранённые этапы — нет связи с сервером.")
+            if(events==null)Text(if(s.busy)"Загрузка…" else "Этапы ещё не сохранены.")
+            else{
+                Text("Состояние при получении: "+statusLabel(events.state))
+                if(events.events.isEmpty())Text("Записи отсутствуют.")
+                events.events.forEach{event->
+                    Text(statusLabel(event.state))
+                    Text(java.time.Instant.ofEpochSecond(event.at.toLong()).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")),style=MaterialTheme.typography.bodySmall)
+                }
             }
         }},
         confirmButton={TextButton(onClick={s.closeEvents()},enabled=!s.busy){Text("Закрыть")}},
-        dismissButton={if(events.hasMore)TextButton(onClick={s.snapshot?.tasks?.firstOrNull{it.id==events.id}?.let{s.openEvents(it,events.nextAfter)}},enabled=!s.busy&&s.connected&&!s.stale){Text("Далее")}}
+        dismissButton={Row{
+            if(events==null||cached?.after!=0L)TextButton(onClick={s.loadEvents(eventId,0)},enabled=!s.busy&&s.connected&&!s.stale){Text("К началу")}
+            if(events?.hasMore==true)TextButton(onClick={s.loadEvents(eventId,events.nextAfter)},enabled=!s.busy&&s.connected&&!s.stale){Text("Далее")}
+        }}
     )
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()){
         if(maxWidth>=700.dp){
@@ -462,7 +474,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                                 OutlinedButton(onClick={s.transition(t,if(t.state=="queued")"pause" else "resume")},enabled=!s.busy&&!s.stale&&s.connected){Text(if(t.state=="queued")"Приостановить" else "Возобновить")}
                             Text(t.id,style=MaterialTheme.typography.bodySmall)
                             if(local==null&&snap?.features?.contains("task_events_v1")==true)
-                                TextButton(onClick={s.openEvents(t)},enabled=!s.busy&&s.connected&&!s.stale){Text("Этапы")}
+                                TextButton(onClick={s.openEvents(t)},enabled=s.canOpenEvents(t)){Text("Этапы")}
                         }
                     }
                 }

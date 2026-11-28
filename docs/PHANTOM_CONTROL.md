@@ -36,3 +36,6 @@ Authenticated task_history_v1 exposes bounded pages (40 records) with journal-bo
 
 ## Alpha08 profile catalog and durable conversation lookup
 Large catalogs group exact server profile IDs by model; the user explicitly selects the full profile, including any server-supplied effort. Small catalogs retain direct selection. No model is invented or enabled by the client. Acknowledged chat requests remain tracked after outbox removal; lookup batches stay within the server limit of 20 even when 20 other requests are pending. Synthetic device fixture expanded to 10 models/58 profiles; selects ultra and verifies persisted choice after process restart. Pending CI; not a live model or production release.
+
+## Alpha09 offline task event evidence
+The most recently read event page for up to 12 task IDs is retained in the same encrypted journal-bound record, with its requested cursor; invalid identities/cursors are rejected. Offline view explicitly marks cached evidence; revoked/replaced journal locks cache. No new server endpoints or repair capability. Device fixture exercises reading events after force-stop with network unavailable. Model group labels are single accessible controls, with scroll reset on group change. Pending CI.

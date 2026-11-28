@@ -62,7 +62,7 @@ internal data class ComposerState(val texts:DraftTexts=DraftTexts(),val parentId
 }
 internal data class LocalRecord(
     val origin:String,val token:String?,val expiresAt:Long,val snapshot:Snapshot?,
-    val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState(),val history:List<TaskHistoryPage> = emptyList()
+    val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState(),val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList()
 ) {
     fun lookupIds():List<String> = (pending.map{it.id}+listOfNotNull(composer.pendingId)).distinct()
     override fun toString()="LocalRecord(redacted)"
@@ -125,8 +125,14 @@ private fun JSONObject.historyTask()=Task(getString("id"),getString("kind"),getS
 private fun TaskHistoryPage.json()=JSONObject().put("kind",kind).put("before",before?:JSONObject.NULL)
     .put("tasks",array(tasks.map{it.historyJson()})).put("next",nextBefore?:JSONObject.NULL).put("more",hasMore)
 private fun JSONObject.historyPage()=TaskHistoryPage(getString("kind"),optional("before"),getJSONArray("tasks").objects().map{it.historyTask()},optional("next"),getBoolean("more")).validate()
+private fun CachedTaskEvents.json()=JSONObject().put("after",after).put("id",page.id).put("state",page.state)
+    .put("events",array(page.events.map{JSONObject().put("seq",it.seq).put("state",it.state).put("at",it.at)}))
+    .put("next",page.nextAfter).put("more",page.hasMore)
+private fun JSONObject.cachedEvents()=CachedTaskEvents(getLong("after"),TaskEventPage(getString("id"),getString("state"),
+    getJSONArray("events").objects().map{TaskEvent(it.getLong("seq"),it.getString("state"),it.getDouble("at"))},
+    getLong("next"),getBoolean("more"))).validate()
 private fun LocalRecord.json()=JSONObject().put("version",1).put("origin",origin).put("token",token?:JSONObject.NULL).put("expires",expiresAt)
-    .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked).put("composer",composer.json()).put("history",array(history.map{it.json()}))
+    .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked).put("composer",composer.json()).put("history",array(history.map{it.json()})).put("eventPages",array(eventPages.map{it.json()}))
 private fun JSONObject.record():LocalRecord {
     require(getInt("version")==1)
     val pending=getJSONArray("pending").objects().map{it.pending()}
@@ -135,8 +141,10 @@ private fun JSONObject.record():LocalRecord {
     require(token==null||token.matches(Regex("[A-Za-z0-9_-]{43}")))
     val history=optJSONArray("history")?.objects()?.map{it.historyPage()}.orEmpty()
     require(history.size<=2&&history.distinctBy{it.kind}.size==history.size)
+    val events=optJSONArray("eventPages")?.objects()?.map{it.cachedEvents()}.orEmpty()
+    require(events.size<=EVENT_CACHE_LIMIT&&events.distinctBy{it.page.id}.size==events.size)
     return LocalRecord(ControlEndpoint.normalize(getString("origin")),token,getLong("expires"),
-        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history)
+        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history,events)
 }
 
 /** Single encrypted, atomically replaced record. No pairing code, plaintext token or backup. */
