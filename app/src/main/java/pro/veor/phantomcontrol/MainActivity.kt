@@ -276,6 +276,38 @@ private fun statusLabel(value:String)=when(value){
 }
 private fun kindLabel(value:String)=when(value){"diagnose"->"Диагностика (только чтение)";"develop"->"Разработка";"chat"->"Чат";else->value}
 private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная диагностика" else value
+@Composable private fun ProfilePicker(profiles:List<String>,selected:String?,enabled:Boolean,onSelect:(String)->Unit){
+    var open by rememberSaveable { mutableStateOf(false) }
+    var group by rememberSaveable { mutableStateOf<String?>(null) }
+    val groups=remember(profiles){profileGroups(profiles)}
+    if(profiles.size<=8){
+        profiles.forEach{m->FilterChip(m==selected,{onSelect(m)},{Text(modelLabel(m))},enabled=enabled)}
+        return
+    }
+    selected?.let{Text(modelLabel(it),style=MaterialTheme.typography.bodyMedium)}
+    OutlinedButton(onClick={group=null;open=true},enabled=enabled){Text("Выбрать модель")}
+    if(open&&enabled){
+        val entries=groups[group]
+        AlertDialog(onDismissRequest={open=false},title={Text(if(entries==null)"Модели" else "Уровень рассуждения")},
+            text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                if(entries==null){
+                    groups.forEach{(name,choices)->
+                        OutlinedButton(onClick={group=name},modifier=Modifier.fillMaxWidth()){
+                            Text(name,modifier=Modifier.weight(1f))
+                            Text(choices.size.toString(),style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }else{
+                    Text(checkNotNull(group),style=MaterialTheme.typography.titleSmall)
+                    entries.forEach{profile->
+                        FilterChip(profile==selected,{onSelect(profile);open=false},{Text(modelLabel(profile))},modifier=Modifier.fillMaxWidth())
+                    }
+                }
+            }},
+            confirmButton={TextButton(onClick={open=false}){Text("Закрыть")}},
+            dismissButton={if(entries!=null)TextButton(onClick={group=null}){Text("Все модели")}})
+    }
+}
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
     var page by rememberSaveable { mutableIntStateOf(0) }
     BackHandler(page!=0){page=0}
@@ -394,7 +426,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                         available.forEach{c-> FilterChip(c.kind==selectedKind,{if(c.kind!=selectedKind)c.models.firstOrNull()?.let{s.chooseExecutor(c.kind,it)}},{Text(kindLabel(c.kind))},enabled=!s.busy)}
                     }
                     Text("Исполнитель")
-                    selected?.models.orEmpty().forEach{m-> FilterChip(m==selectedModel,{s.chooseExecutor(selectedKind,m)},{Text(modelLabel(m))},enabled=!s.busy)}
+                    ProfilePicker(selected?.models.orEmpty(),selectedModel,!s.busy&&!s.storageDamaged&&!s.cacheLocked){s.chooseExecutor(selectedKind,it)}
                     if(selected==null||selectedModel==null||selectedModel !in selected.models)
                         Text("Выбранный исполнитель недоступен. Выберите доступного исполнителя.",color=MaterialTheme.colorScheme.error)
                     val message=if(isChat)s.chatDraft else s.draft

@@ -76,6 +76,18 @@ class OfflinePolicyTest {
         assertEquals(120,merged.tasks.size)
         assertTrue(merged.tasks.any{it.id==pinned.id})
     }
+    @Test fun acceptedChatRemainsTrackedAfterOutboxAcknowledgement(){
+        val admitted=ComposerState(DraftTexts(chat=request.title)).enqueue(request,DraftTexts(chat=request.title),true)
+        val record=LocalRecord("https://example.test",null,0,snapshot(),composer=admitted)
+        assertEquals(listOf(request.id),record.lookupIds())
+        val queued=(1..20).map{request.copy(id=UUID.randomUUID().toString(),kind="diagnose")}
+        val full=record.copy(pending=queued)
+        assertEquals(21,full.lookupIds().size)
+        assertEquals(request.id,full.lookupIds().last())
+        assertEquals(20,record.copy(pending=queued.take(19)+request).lookupIds().size)
+        val completed=Task(request.id,"chat","succeeded",request.title,"answer",null,request.model)
+        assertEquals(request.id,admitted.reconcile(listOf(completed)).parentId)
+    }
     @Test fun acknowledgedRequestNeverResent(){
         val p=request.copy(attempted=true,acknowledged=true)
         assertFalse(p.sendable)

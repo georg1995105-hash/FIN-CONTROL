@@ -9,6 +9,10 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# 58 synthetic profiles across 10 models, matching the size (not access) of the real catalog.
+CHAT_MODELS=['codex:fixture-%02d/%s'%(i,effort) for i in range(1,11)
+             for effort in ('low','medium','high','xhigh','max','ultra')[:6 if i<=8 else 5]]
+
 def add_event(task,state):
     events=task.setdefault('events',[])
     events.append({'seq':len(events)+1,'state':state,'at':time.time()})
@@ -65,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1'],'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
+                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1'],'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':CHAT_MODELS}]})
             if self.path=='/v1/tasks':
                 advance_tasks(self.server.tasks,time.monotonic())
                 return self.respond(200,{'tasks':recent_tasks(self.server.tasks),'instance_id':self.server.instance_id})
@@ -125,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
                 required={'request_id','kind','model','title'}
                 if not required<=set(b) or set(b)-required-{'parent_id','instance_id'}:return self.respond(400,{})
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
-                caps={'diagnose':['local-readonly'],'chat':['fixture-chat/high','fixture-chat/medium']}
+                caps={'diagnose':['local-readonly'],'chat':CHAT_MODELS}
                 if b['model'] not in caps.get(b['kind'],[]):return self.respond(400,{})
                 parent=b.get('parent_id')
                 if parent is not None:

@@ -65,7 +65,7 @@ class ControlApi private constructor(origin: String, internal val token: String?
         Task(it.getString("id"), it.getString("kind"), it.getString("state"), it.getString("title"), it.optString("result"), if(it.isNull("parent_id")) null else it.getString("parent_id"),if(it.isNull("model"))null else it.getString("model"))
     }
     fun snapshot(known:List<String> = emptyList()): Snapshot {
-        require(known.size<=20&&known.distinct().size==known.size&&known.all{java.util.UUID.fromString(it).toString()==it})
+        require(known.size<=21&&known.distinct().size==known.size&&known.all{java.util.UUID.fromString(it).toString()==it})
         val s = request("/v1/status")
         require(s.getInt("version") == 1) { "Несовместимый API." }
         val services = objects(s.getJSONArray("services")).map { ServiceStatus(it.getString("name"), it.getString("state"), it.optString("detail")) }
@@ -82,10 +82,10 @@ class ControlApi private constructor(origin: String, internal val token: String?
         if(lookup)require(instance!=null&&listed.getString("instance_id")==instance){"Серверный журнал изменился."}
         val recent=tasks(listed)
         val missing=known.filter{id->recent.none{it.id==id}}
-        val extra=if(lookup&&missing.isNotEmpty()){
-            val found=request("/v1/tasks/lookup",JSONObject().put("ids",JSONArray(missing)).put("instance_id",instance))
+        val extra=if(lookup) missing.chunked(20).flatMap { batch ->
+            val found=request("/v1/tasks/lookup",JSONObject().put("ids",JSONArray(batch)).put("instance_id",instance))
             require(found.getString("instance_id")==instance)
-            tasks(found).also{items->require(items.size==items.distinctBy{it.id}.size&&items.all{it.id in missing})}
+            tasks(found).also{items->require(items.size==items.distinctBy{it.id}.size&&items.all{it.id in batch})}
         }else emptyList()
         val assessment=if("assessment_v1" in features){
             val a=s.getJSONObject("assessment")

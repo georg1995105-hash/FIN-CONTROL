@@ -64,6 +64,7 @@ internal data class LocalRecord(
     val origin:String,val token:String?,val expiresAt:Long,val snapshot:Snapshot?,
     val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState(),val history:List<TaskHistoryPage> = emptyList()
 ) {
+    fun lookupIds():List<String> = (pending.map{it.id}+listOfNotNull(composer.pendingId)).distinct()
     override fun toString()="LocalRecord(redacted)"
     fun client():ControlApi?=token?.takeIf{!locked && expiresAt>System.currentTimeMillis()}?.let{ControlApi.restore(origin,it,expiresAt)}
 }

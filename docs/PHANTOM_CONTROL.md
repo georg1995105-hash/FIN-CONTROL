@@ -33,3 +33,6 @@ Alpha06 follow-up persists separate selected task kind/model and chat model, alo
 
 ## Alpha07 — complete server-side terminal history via pagination
 Authenticated task_history_v1 exposes bounded pages (40 records) with journal-bound cursors; phone/tablet can load older completed tasks and dialogs, cache the last page per kind in the encrypted record, and select an older completed chat as context. Active tasks remain in the recent list; no full local unbounded download. On revocation cached pages are hidden. The QA fixture seeds 45 older chats to verify second-page retrieval and offline restart. Actual CI and backend integration pending.
+
+## Alpha08 profile catalog and durable conversation lookup
+Large catalogs group exact server profile IDs by model; the user explicitly selects the full profile, including any server-supplied effort. Small catalogs retain direct selection. No model is invented or enabled by the client. Acknowledged chat requests remain tracked after outbox removal; lookup batches stay within the server limit of 20 even when 20 other requests are pending. Synthetic device fixture expanded to 10 models/58 profiles; selects ultra and verifies persisted choice after process restart. Pending CI; not a live model or production release.

@@ -70,7 +70,7 @@ internal class ControlRepository private constructor(private val context:Context
         // A first enrollment can retain its token even if the first status request fails.
         // Existing cached data cannot be unlocked until the original journal is verified.
         if(old==null){save(LocalRecord(origin,client.token,client.expiresAt,null));syncLocked();schedule();return@locked}
-        val remote=client.snapshot(old.pending.map{it.id})
+        val remote=client.snapshot(old.lookupIds())
         require(old?.snapshot?.instanceId==null||old.snapshot.instanceId==remote.instanceId){"Серверный журнал изменился. Автоматическая отправка остановлена."}
         fresh=true
         val merged=OfflinePolicy.reconcile(old.snapshot,remote,old.composer.parentId)
@@ -98,7 +98,7 @@ internal class ControlRepository private constructor(private val context:Context
         check(!damaged)
         val client=record?.client()?:run{fresh=false;publish();return false}
         try{
-            applyRemote(client.snapshot(checkNotNull(record).pending.map{it.id}))
+            applyRemote(client.snapshot(checkNotNull(record).lookupIds()))
             var sent=false
             for(original in checkNotNull(record).pending.filter{it.sendable}.take(4)){
                 val current=checkNotNull(record)
@@ -119,7 +119,7 @@ internal class ControlRepository private constructor(private val context:Context
                     throw e
                 }
             }
-            if(sent)applyRemote(client.snapshot(checkNotNull(record).pending.map{it.id}))
+            if(sent)applyRemote(client.snapshot(checkNotNull(record).lookupIds()))
             fresh=true;publish()
             return needsSync(checkNotNull(record))
         }catch(e:Exception){

@@ -161,35 +161,35 @@ try:
     tap('Задачи');node('qa_readonly')
     # Real Android client, synthetic provider only: independent threads and selected context.
     tap('Чат');node('Без предыдущего контекста')
-    tap('fixture-chat/medium')
+    tap('Выбрать модель');tap('codex:fixture-01');tap('codex:fixture-01/ultra')
     enter('Сообщение','qa_chat_one');node('Черновик сохранён')
     adb('shell','am','force-stop',PKG);start()
-    tap('Чат');node('qa_chat_one');node('Черновик сохранён')
+    tap('Чат');node('qa_chat_one');node('Черновик сохранён');node('codex:fixture-01/ultra')
     with server.lock:assert not any(t['title']=='qa_chat_one' for t in server.tasks.values())
     tap('Отправить')
     assert wait_task('qa_chat_one')['parent_id'] is None
-    assert wait_task('qa_chat_one')['model']=='fixture-chat/medium'
+    assert wait_task('qa_chat_one')['model']=='codex:fixture-01/ultra'
     node('Продолжение: qa_chat_one',55)
     enter('Сообщение','qa_follow_up');node('Черновик сохранён')
     adb('shell','am','force-stop',PKG);start()
     tap('Чат');node('Продолжение: qa_chat_one');node('qa_follow_up');node('Черновик сохранён')
     tap('Отправить')
     assert wait_task('qa_follow_up')['parent_id']==wait_task('qa_chat_one')['id']
-    assert wait_task('qa_follow_up')['model']=='fixture-chat/medium'
+    assert wait_task('qa_follow_up')['model']=='codex:fixture-01/ultra'
     node('Продолжение: qa_follow_up',55)
     with server.lock:
         first=next(t for t in server.tasks.values() if t['title']=='qa_chat_one')
         second=next(t for t in server.tasks.values() if t['title']=='qa_follow_up')
         assert first['parent_id'] is None and second['parent_id']==first['id']
     tap('Новый диалог');node('Без предыдущего контекста')
-    tap('fixture-chat/medium')
+    tap('Выбрать модель');tap('codex:fixture-01');tap('codex:fixture-01/ultra')
     enter('Сообщение','qa_unrelated');tap('Отправить')
     independent=wait_task('qa_unrelated')
-    assert independent['parent_id'] is None and independent['model']=='fixture-chat/medium'
+    assert independent['parent_id'] is None and independent['model']=='codex:fixture-01/ultra'
     node('Продолжение: qa_unrelated',55)
     with server.lock:
         independent=next(t for t in server.tasks.values() if t['title']=='qa_unrelated')
-        assert independent['parent_id'] is None and independent['model']=='fixture-chat/medium'
+        assert independent['parent_id'] is None and independent['model']=='codex:fixture-01/ultra'
     screenshot('04-chat-continuation')
     tap('Задачи')
     enter('Поручение','qa_cancel');tap('Запустить')
@@ -256,7 +256,7 @@ try:
     with server.lock:
         for i in range(45):
             ident=str(uuid.uuid4())
-            server.tasks[ident]=dict(id=ident,kind='chat',model='fixture-chat/medium',parent_id=None,state='succeeded',title='history_%02d'%i,result='Old synthetic result',due=0,updated=-i,events=[])
+            server.tasks[ident]=dict(id=ident,kind='chat',model='codex:fixture-01/ultra',parent_id=None,state='succeeded',title='history_%02d'%i,result='Old synthetic result',due=0,updated=-i,events=[])
     tap('Чат')
     for _ in range(5):
         try:node('Вся история',5,enabled=True);break
