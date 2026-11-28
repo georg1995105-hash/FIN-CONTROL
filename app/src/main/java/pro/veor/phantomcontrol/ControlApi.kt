@@ -8,7 +8,7 @@ import org.json.JSONArray
 data class ServiceStatus(val name: String, val state: String, val detail: String)
 data class Capability(val kind: String, val models: List<String>)
 data class Task(val id: String, val kind: String, val state: String, val title: String, val result: String, val parentId: String? = null, val model:String?=null)
-data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet(), val instanceId:String? = null)
+data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet(), val instanceId:String? = null, val assessment:Assessment? = null)
 class ApiHttpException(val status:Int): Exception("Сервер отклонил запрос (HTTP $status).")
 class ControlApi private constructor(origin: String, internal val token: String?, internal val expiresAt:Long=0) {
     private val endpoint = ControlEndpoint.normalize(origin)
@@ -87,7 +87,22 @@ class ControlApi private constructor(origin: String, internal val token: String?
             require(found.getString("instance_id")==instance)
             tasks(found).also{items->require(items.size==items.distinctBy{it.id}.size&&items.all{it.id in missing})}
         }else emptyList()
-        return Snapshot(services, caps, recent+extra, s.optString("observed_at"), s.getString("autopilot"),features,instance)
+        val assessment=if("assessment_v1" in features){
+            val a=s.getJSONObject("assessment")
+            require(a.getString("mode")=="read_only"&&!a.getBoolean("repair_allowed"))
+            val counts=a.getJSONObject("counts")
+            require(listOf("ok","degraded","failed","unknown").all{state->counts.getInt(state)==services.count{it.state==state}})
+            a.readAssessment().validate(services)
+        }else null
+        return Snapshot(services, caps, recent+extra, s.optString("observed_at"), s.getString("autopilot"),features,instance,assessment)
+    }
+    fun events(id:String,instanceId:String,after:Long=0):TaskEventPage {
+        require(java.util.UUID.fromString(id).toString()==id&&java.util.UUID.fromString(instanceId).toString()==instanceId&&after>=0)
+        val body=request("/v1/tasks/events",JSONObject().put("id",id).put("instance_id",instanceId).put("after",after))
+        require(body.getString("instance_id")==instanceId)
+        return TaskEventPage(body.getString("id"),body.getString("state"),
+            objects(body.getJSONArray("events")).map{TaskEvent(it.getLong("seq"),it.getString("state"),it.getDouble("at"))},
+            body.getLong("next_after"),body.getBoolean("has_more")).validate(id,after)
     }
     fun submit(id: String, kind: String, model: String, title: String, parentId:String?=null,instanceId:String?=null): String {
         val body=JSONObject().put("request_id", id).put("kind", kind).put("model", model).put("title", title)
@@ -104,3 +119,8 @@ class ControlApi private constructor(origin: String, internal val token: String?
         require(request("/v1/tasks/cancel",taskControlBody(id,instanceId)).getString("state")=="cancelled")
     }
 }
+
+internal fun JSONObject.readAssessment()=Assessment(getString("state"),getBoolean("coverage_complete"),
+    getJSONArray("findings").let{a->(0 until a.length()).map{i->a.getJSONObject(i).let{AssessmentFinding(it.getString("name"),it.getString("state"),it.getString("next_step"))}}})
+internal fun Assessment.toJson()=JSONObject().put("state",state).put("coverage_complete",coverageComplete)
+    .put("findings",JSONArray(findings.map{JSONObject().put("name",it.name).put("state",it.state).put("next_step",it.nextStep)}))

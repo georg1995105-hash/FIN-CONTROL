@@ -14,7 +14,7 @@ object ControlEndpoint {
         return URI("https", null, uri.host, uri.port, null, null, null).toASCIIString()
     }
     fun url(origin: String, path: String): URL {
-        require(path in setOf("/v1/status", "/v1/tasks", "/v1/session", "/v1/session/revoke", "/v1/tasks/cancel", "/v1/tasks/pause", "/v1/tasks/resume", "/v1/tasks/lookup"))
+        require(path in setOf("/v1/status", "/v1/tasks", "/v1/session", "/v1/session/revoke", "/v1/tasks/cancel", "/v1/tasks/pause", "/v1/tasks/resume", "/v1/tasks/lookup", "/v1/tasks/events"))
         return URI(normalize(origin) + path).toURL()
     }
 }

@@ -66,6 +66,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var error by mutableStateOf<String?>(null); private set
     var busy by mutableStateOf(true); private set
     var refreshing by mutableStateOf(false); private set
+    var eventPage by mutableStateOf<TaskEventPage?>(null); private set
     var stale by mutableStateOf(true); private set
     var draft by mutableStateOf("")
     var chatDraft by mutableStateOf("")
@@ -93,7 +94,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         connected=v.connected;stale=v.stale;pending=v.pending
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
         val snap=snapshot
-        if(snap==null){chatParent=null;pendingChat=null;return}
+        if(snap==null){chatParent=null;pendingChat=null;eventPage=null;return}
         val completed=snap.tasks.firstOrNull{it.id==pendingChat}
         if(completed?.state=="succeeded"){chatParent=completed;pendingChat=null}
         else if(completed!=null&&completed.state in setOf("failed","needs_review","cancelled"))pendingChat=null
@@ -168,6 +169,14 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     fun discard(id:String){runWork{repository.discard(id);if(pendingChat==id)pendingChat=null}}
     fun retry(id:String){runWork{repository.retry(id);if(connected)repository.refresh()}}
+    fun openEvents(task:Task,after:Long=0){
+        if(!connected||busy||stale||snapshot?.features?.contains("task_events_v1")!=true)return
+        runWork{
+            val page=repository.events(task.id,after)
+            if(repository.state.value.connected&&!repository.state.value.locked)eventPage=page
+        }
+    }
+    fun closeEvents(){if(!busy)eventPage=null}
     fun cancel(task:Task){
         if(!connected||busy||stale||task.state !in setOf("queued","paused"))return
         runWork{repository.transition(task.id,"cancel")}
@@ -196,18 +205,34 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         }
     }
 }
-private val titles=listOf("Главная","Задачи","Чат","Настройки")
+private val titles=listOf("Главная","Задачи","Чат","Настройки","Автопилот")
 private fun statusLabel(value:String)=when(value){
     "ok"->"Работает";"degraded"->"Нестабильно";"failed"->"Ошибка";"unknown"->"Не проверено"
     "queued"->"В очереди";"running"->"Выполняется";"succeeded"->"Завершено";"needs_review"->"Требуется проверка"
-    "disabled"->"Выключен";"cancelled"->"Отменено";"paused"->"Приостановлено";"waiting_connection"->"Ожидает связи";"sent_waiting"->"Отправлено, ожидается статус";else->value
+    "dispatch_started"->"Вызов исполнителя начат";"requeued_before_dispatch"->"Восстановлено до запуска";"disabled"->"Выключен";"cancelled"->"Отменено";"paused"->"Приостановлено";"waiting_connection"->"Ожидает связи";"sent_waiting"->"Отправлено, ожидается статус";else->value
 }
 private fun kindLabel(value:String)=when(value){"diagnose"->"Диагностика (только чтение)";"develop"->"Разработка";"chat"->"Чат";else->value}
 private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная диагностика" else value
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
     var page by rememberSaveable { mutableIntStateOf(0) }
     BackHandler(page!=0){page=0}
-    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.List,Icons.Filled.Settings)
+    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.List,Icons.Filled.Settings,Icons.Filled.Refresh)
+    val events=s.eventPage
+    if(events!=null)AlertDialog(
+        onDismissRequest={s.closeEvents()},
+        title={Text("Этапы выполнения")},
+        text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Состояние при получении: "+statusLabel(events.state))
+            if(s.stale)Text("Данные могут быть устаревшими")
+            if(events.events.isEmpty())Text("Записи отсутствуют.")
+            events.events.forEach{event->
+                Text(statusLabel(event.state))
+                Text(java.time.Instant.ofEpochSecond(event.at.toLong()).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")),style=MaterialTheme.typography.bodySmall)
+            }
+        }},
+        confirmButton={TextButton(onClick={s.closeEvents()},enabled=!s.busy){Text("Закрыть")}},
+        dismissButton={if(events.hasMore)TextButton(onClick={s.snapshot?.tasks?.firstOrNull{it.id==events.id}?.let{s.openEvents(it,events.nextAfter)}},enabled=!s.busy&&s.connected&&!s.stale){Text("Далее")}}
+    )
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()){
         if(maxWidth>=700.dp){
             Row(Modifier.fillMaxSize()){
@@ -300,9 +325,39 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                             if(local==null&&t.state in setOf("queued","paused")&&snap?.features?.contains("pause_queued")==true)
                                 OutlinedButton(onClick={s.transition(t,if(t.state=="queued")"pause" else "resume")},enabled=!s.busy&&!s.stale&&s.connected){Text(if(t.state=="queued")"Приостановить" else "Возобновить")}
                             Text(t.id,style=MaterialTheme.typography.bodySmall)
+                            if(local==null&&snap?.features?.contains("task_events_v1")==true)
+                                TextButton(onClick={s.openEvents(t)},enabled=!s.busy&&s.connected&&!s.stale){Text("Этапы")}
                         }
                     }
                 }
+            }
+            4 -> {
+                Text("Автоматический ремонт: "+statusLabel(snap?.autopilot?:"unknown"))
+                Text("Только диагностика. Изменения инфраструктуры не выполняются.")
+                val a=snap?.assessment
+                if(s.stale)Text("Нет свежих подтверждённых данных")
+                else if(a==null)Text("Сервер не предоставил заключение.")
+                else{
+                    Text(when(a.state){
+                        "confirmed_faults"->"Есть подтверждённые отказы"
+                        "insufficient_evidence"->"Недостаточно данных"
+                        "degraded_observations"->"Обнаружена нестабильность"
+                        else->"Отказов в наблюдениях не обнаружено"
+                    },style=MaterialTheme.typography.titleLarge)
+                    if(!a.coverageComplete)Text("Проверены не все необходимые показатели.")
+                    a.findings.forEach{f->
+                        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Text(f.name,style=MaterialTheme.typography.titleMedium)
+                            Text(statusLabel(f.state))
+                            Text(when(f.nextStep){
+                                "investigate_cause"->"Установить причину отказа"
+                                "confirm_observation"->"Подтвердить нестабильность"
+                                else->"Получить актуальные данные"
+                            })
+                        }}
+                    }
+                }
+                Button(onClick={navigate(1)},enabled=snap?.capabilities?.any{it.kind=="diagnose"}==true){Text("Перейти к диагностике")}
             }
             3 -> {
                 Text("Сервер управления")

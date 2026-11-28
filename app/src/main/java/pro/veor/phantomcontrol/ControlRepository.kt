@@ -146,6 +146,19 @@ internal class ControlRepository private constructor(private val context:Context
         val p=r.pending.single{it.id==id};require(p.blocked&&!p.acknowledged)
         replacePending(p.copy(blocked=false));schedule()
     }
+    suspend fun events(id:String,after:Long)=locked{
+        check(!damaged)
+        val r=checkNotNull(record);val snap=checkNotNull(r.snapshot)
+        require("task_events_v1" in snap.features&&snap.tasks.any{it.id==id}&&r.pending.none{it.id==id})
+        val client=checkNotNull(r.client())
+        try{client.events(id,checkNotNull(snap.instanceId),after)}
+        catch(e:ApiHttpException){
+            if(e.status==401||e.status==409){
+                try{syncLocked()}catch(_:Exception){}
+            }
+            throw e
+        }
+    }
     suspend fun transition(id:String,action:String)=locked{
         check(!damaged)
         val r=checkNotNull(record);val client=checkNotNull(r.client())

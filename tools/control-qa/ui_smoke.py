@@ -96,6 +96,11 @@ try:
     tap('Главная')
     node('Тест платежей');node('Ошибка');node('Автопилот: Выключен')
     screenshot('01-home-failure')
+    tap('Автопилот')
+    node('Автоматический ремонт: Выключен')
+    node('Есть подтверждённые отказы')
+    node('Установить причину отказа')
+    screenshot('07-assessment')
     tap('Задачи')
     node('Штатная диагностика')
     enter('Поручение','qa_readonly')
@@ -103,6 +108,14 @@ try:
     node('qa_readonly');node('Завершено',45)
     node('Диагностика выполнена без изменений')
     screenshot('02-task-result')
+    for _ in range(4):
+        try:node('Этапы',4,enabled=True);break
+        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+    tap('Этапы');node('Этапы выполнения')
+    node('Вызов исполнителя начат')
+    node('Завершено')
+    screenshot('08-task-events')
+    tap('Закрыть')
     adb('shell','input','keyevent','3');time.sleep(2);start()
     node('qa_readonly')
     with server.lock:

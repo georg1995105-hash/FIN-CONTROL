@@ -9,15 +9,20 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+def add_event(task,state):
+    events=task.setdefault('events',[])
+    events.append({'seq':len(events)+1,'state':state,'at':time.time()})
+
 def advance_tasks(tasks,now):
     # Match the real journal: completed transitions persist, active tasks first,
     # then most recently updated. Do not return private fixture timing fields.
     for task in tasks.values():
         if task['state'] in ('queued','running') and now>=task['due']:
             task.update(state='succeeded',result='Тестовый ответ' if task['kind']=='chat' else 'Диагностика выполнена без изменений',updated=now)
+            add_event(task,'succeeded')
 
 def task_record(task):
-    return {k:v for k,v in task.items() if k not in ('due','updated')}
+    return {k:v for k,v in task.items() if k not in ('due','updated','events')}
 
 def recent_tasks(tasks):
     return [task_record(t) for t in sorted(tasks.values(),key=lambda t:(t['state'] not in ('queued','running','paused'),-t['updated'],t['id']))[:40]]
@@ -50,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1'],'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
+                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1'],'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
             if self.path=='/v1/tasks':
                 advance_tasks(self.server.tasks,time.monotonic())
                 return self.respond(200,{'tasks':recent_tasks(self.server.tasks),'instance_id':self.server.instance_id})
@@ -75,17 +80,30 @@ class Handler(BaseHTTPRequestHandler):
                 ids=b.get('ids')
                 if not isinstance(ids,list) or not 1<=len(ids)<=20:return self.respond(400,{})
                 return self.respond(200,{'tasks':[task_record(self.server.tasks[i]) for i in ids if i in self.server.tasks],'instance_id':self.server.instance_id})
+            if self.path=='/v1/tasks/events':
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                task=self.server.tasks.get(b.get('id'))
+                after=b.get('after')
+                if not task or type(after) is not int or after<0:return self.respond(400,{})
+                events=[e for e in task['events'] if e['seq']>after]
+                page=events[:64]
+                return self.respond(200,{'instance_id':self.server.instance_id,'id':task['id'],'state':task['state'],'events':page,'next_after':page[-1]['seq'] if page else after,'has_more':len(events)>64})
             if self.path=='/v1/tasks/cancel':
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 task=self.server.tasks.get(b.get('id'))
                 if not task or task['state'] not in ('queued','paused','cancelled'):return self.respond(409,{})
-                task.update(state='cancelled',result='Cancelled before execution.',updated=time.monotonic())
+                if task['state']!='cancelled':
+                    task.update(state='cancelled',result='Cancelled before execution.',updated=time.monotonic())
+                    add_event(task,'cancelled')
                 return self.respond(200,{'state':'cancelled'})
             if self.path in ('/v1/tasks/pause','/v1/tasks/resume'):
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 task=self.server.tasks.get(b.get('id'))
                 if not task or task['state'] not in ('queued','paused'):return self.respond(409,{})
-                task.update(state='paused' if self.path.endswith('/pause') else 'queued',updated=time.monotonic())
+                target='paused' if self.path.endswith('/pause') else 'queued'
+                if task['state']!=target:
+                    task.update(state=target,updated=time.monotonic())
+                    add_event(task,target)
                 return self.respond(200,{'state':task['state']})
             if self.path=='/v1/tasks':
                 required={'request_id','kind','model','title'}
@@ -102,7 +120,12 @@ class Handler(BaseHTTPRequestHandler):
                 task={'id':ident,'kind':b['kind'],'model':b['model'],'parent_id':parent,'state':'queued' if queued else 'running','title':b['title'],'result':'','due':time.monotonic()+(3600 if queued else 2),'updated':time.monotonic()}
                 old=self.server.tasks.get(ident)
                 if old and any(old[k]!=task[k] for k in ('kind','model','parent_id','title')):return self.respond(409,{})
-                self.server.tasks.setdefault(ident,task)
+                if old is None:
+                    add_event(task,'queued')
+                    if not queued:
+                        add_event(task,'running')
+                        add_event(task,'dispatch_started')
+                    self.server.tasks[ident]=task
                 if self.server.drop_once:
                     self.server.drop_once=False
                     return self.respond(503,{}) # accepted but response uncertain
