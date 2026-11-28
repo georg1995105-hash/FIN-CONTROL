@@ -185,7 +185,16 @@ try:
             if any(t['title']=='qa_offline' for t in server.tasks.values()):break
         time.sleep(.5)
     else:raise AssertionError('Durable outbox never reached server')
-    tap('Обновить');tap('Задачи');node('qa_offline')
+    tap('Обновить');tap('Задачи')
+    # A recovered task must appear in real UI, even if the viewport is short.
+    for _ in range(5):
+        try:node('qa_offline',5);break
+        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+    else:raise AssertionError('Recovered task missing from visible history')
+    # The local pending record alone does not establish a successful round trip.
+    recovered=wait_task('qa_offline')
+    node(recovered['id'])
+    node('Диагностика выполнена без изменений',45)
     with server.lock:assert sum(t['title']=='qa_offline' for t in server.tasks.values())==1
     screenshot('06-offline-recovery')
     tap('Главная')
