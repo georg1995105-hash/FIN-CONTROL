@@ -61,11 +61,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/v1/session/revoke':
                 self.server.token=None;return self.respond(200,{'revoked':True})
             if self.path=='/v1/tasks/cancel':
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 task=self.server.tasks.get(b.get('id'))
                 if not task or task['state'] not in ('queued','paused','cancelled'):return self.respond(409,{})
                 task.update(state='cancelled',result='Cancelled before execution.')
                 return self.respond(200,{'state':'cancelled'})
             if self.path in ('/v1/tasks/pause','/v1/tasks/resume'):
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 task=self.server.tasks.get(b.get('id'))
                 if not task or task['state'] not in ('queued','paused'):return self.respond(409,{})
                 task['state']='paused' if self.path.endswith('/pause') else 'queued'

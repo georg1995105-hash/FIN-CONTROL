@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-class ControlState(application:Application) : AndroidViewModel(application) {
+internal class ControlState(application:Application) : AndroidViewModel(application) {
     var origin by mutableStateOf("")
     var pairingCode by mutableStateOf("")
     var connected by mutableStateOf(false); private set
@@ -76,6 +76,7 @@ class ControlState(application:Application) : AndroidViewModel(application) {
     var hasLocalData by mutableStateOf(false);private set
     var storageDamaged by mutableStateOf(false);private set
     var cacheLocked by mutableStateOf(false);private set
+    var syncWarning by mutableStateOf(false);private set
     private val repository=ControlRepository.get(application)
     private var polling:Job?=null
     init {
@@ -87,7 +88,7 @@ class ControlState(application:Application) : AndroidViewModel(application) {
         }
     }
     private fun applyLocal(v:LocalView){
-        v.origin?.let{origin=it};hasLocalData=v.origin!=null;storageDamaged=v.damaged;cacheLocked=v.locked
+        v.origin?.let{origin=it};hasLocalData=v.origin!=null;storageDamaged=v.damaged;cacheLocked=v.locked;syncWarning=v.syncWarning
         connected=v.connected;stale=v.stale;pending=v.pending
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
         val snap=snapshot
@@ -110,7 +111,7 @@ class ControlState(application:Application) : AndroidViewModel(application) {
     fun disconnect(){
         if(busy)return
         runWork{
-            repository.clear(true);pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null;model=""
+            try{repository.clear(true)}finally{if(!repository.state.value.connected){pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null;model=""}}
         }
     }
     fun clearLocal(){
@@ -123,7 +124,7 @@ class ControlState(application:Application) : AndroidViewModel(application) {
         val code=pairingCode.trim()
         if(!code.matches(Regex("[A-Za-z0-9_-]{43}"))){error="Введите одноразовый код подключения.";return}
         pairingCode=""
-        runWork{repository.pair(address,code);repository.refresh()}
+        runWork{repository.pair(address,code)}
     }
     fun refresh(){if(connected)runWork{repository.refresh()}}
     fun selectConversation(parent:Task?){
@@ -216,6 +217,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
         if(s.storageDamaged)Text("Локальное хранилище недоступно. Данные не перезаписаны.",color=MaterialTheme.colorScheme.error)
         if(s.cacheLocked)Text("Сеанс отозван. Для доступа к сохранённым данным подключитесь снова.")
         if(s.pending.isNotEmpty())Text("Локальные поручения: "+s.pending.size)
+        if(s.syncWarning)Text("Фоновая отправка недоступна. Поручения сохранены; откройте приложение для синхронизации.")
         when(page){
             0 -> {
                 if(snap==null){Text(if(s.connected)"Ожидание данных сервера." else "Подключите персональный сервер управления.");Button(onClick={if(s.connected)s.refresh() else navigate(3)},enabled=!s.busy){Text(if(s.connected)"Повторить" else "Подключение")}}

@@ -22,7 +22,7 @@ internal data class PendingRequest(
         blocked -> "needs_review"
         acknowledged -> "sent_waiting"
         else -> "waiting_connection"
-    },title,if(blocked)"Отправка остановлена. Проверьте доступность исполнителя и очередь." else "",parentId)
+    },title,if(blocked)"Отправка остановлена. Проверьте доступность исполнителя и очередь." else "",parentId,model)
     val sendable get()=!acknowledged&&!blocked
 }
 
@@ -44,8 +44,15 @@ internal object OfflinePolicy {
     }
     fun durable(s:Snapshot?)=s?.instanceId!=null && "durable_outbox_v1" in s.features
     fun acknowledgeVisible(pending:List<PendingRequest>,remote:Snapshot):List<PendingRequest> {
-        val ids=remote.tasks.map{it.id}.toSet()
-        return pending.filter{it.id !in ids}
+        val tasks=remote.tasks.associateBy{it.id}
+        return pending.mapNotNull{p->
+            val t=tasks[p.id]
+            when{
+                t==null -> p
+                t.kind==p.kind&&t.model==p.model&&t.title==p.title&&t.parentId==p.parentId -> null
+                else -> p.copy(blocked=true)
+            }
+        }
     }
     fun maySend(p:PendingRequest,s:Snapshot)=durable(s)&&p.kind in setOf("chat","diagnose")&&
         s.capabilities.any{it.kind==p.kind&&p.model in it.models}
@@ -57,11 +64,11 @@ private fun JSONObject.optional(key:String)=if(isNull(key))null else getString(k
 private fun array(items:List<JSONObject>)=JSONArray(items)
 private fun Snapshot.json()=JSONObject().put("services",array(services.map{JSONObject().put("name",it.name).put("state",it.state).put("detail",it.detail)}))
     .put("capabilities",array(capabilities.map{JSONObject().put("kind",it.kind).put("models",JSONArray(it.models))}))
-    .put("tasks",array(tasks.map{JSONObject().put("id",it.id).put("kind",it.kind).put("state",it.state).put("title",it.title).put("result",it.result).put("parent",it.parentId?:JSONObject.NULL)}))
+    .put("tasks",array(tasks.map{JSONObject().put("id",it.id).put("kind",it.kind).put("state",it.state).put("title",it.title).put("result",it.result).put("parent",it.parentId?:JSONObject.NULL).put("model",it.model?:JSONObject.NULL)}))
     .put("at",observedAt).put("autopilot",autopilot).put("features",JSONArray(features.toList())).put("instance",instanceId?:JSONObject.NULL)
 private fun JSONObject.snapshot()=Snapshot(getJSONArray("services").objects().map{ServiceStatus(it.getString("name"),it.getString("state"),it.getString("detail"))},
     getJSONArray("capabilities").objects().map{Capability(it.getString("kind"),it.getJSONArray("models").strings())},
-    getJSONArray("tasks").objects().map{Task(it.getString("id"),it.getString("kind"),it.getString("state"),it.getString("title"),it.getString("result"),it.optional("parent"))},
+    getJSONArray("tasks").objects().map{Task(it.getString("id"),it.getString("kind"),it.getString("state"),it.getString("title"),it.getString("result"),it.optional("parent"),it.optional("model"))},
     getString("at"),getString("autopilot"),getJSONArray("features").strings().toSet(),optional("instance"))
 private fun PendingRequest.json()=JSONObject().put("id",id).put("kind",kind).put("model",model).put("title",title).put("parent",parentId?:JSONObject.NULL)
     .put("attempted",attempted).put("ack",acknowledged).put("blocked",blocked)
@@ -124,6 +131,7 @@ internal class OfflineStore(context:Context) {
         val bytes=byteArrayOf(1)+cipher.iv+cipher.doFinal(plain)
         val out=file.startWrite()
         try{out.write(bytes);file.finishWrite(out)}catch(e:Exception){file.failWrite(out);throw e}
+        check(read()==record){"Не удалось подтвердить сохранение локальных данных."}
     }
     fun clear(){keys().deleteEntry(alias);file.delete();require(!file.baseFile.exists())}
 }

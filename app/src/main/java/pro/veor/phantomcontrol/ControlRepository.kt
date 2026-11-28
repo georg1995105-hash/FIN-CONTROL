@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 internal data class LocalView(val origin:String?=null,val connected:Boolean=false,val snapshot:Snapshot?=null,
-    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false)
+    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false)
 
 internal class ControlRepository private constructor(private val context:Context) {
     companion object {
@@ -28,29 +28,35 @@ internal class ControlRepository private constructor(private val context:Context
     private var loaded=false
     private var damaged=false
     private var fresh=false
+    private var syncWarning=false
     private var record:LocalRecord?=null
     private val mutable=MutableStateFlow(LocalView())
     val state:StateFlow<LocalView> = mutable
     private fun publish(){
         val r=record
-        mutable.value=LocalView(r?.origin,r?.client()!=null,if(r?.locked==true)null else r?.snapshot,
-            if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh,damaged,r?.locked==true)
+        mutable.value=LocalView(r?.origin,!damaged&&r?.client()!=null,if(r?.locked==true)null else r?.snapshot,
+            if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh||damaged,damaged,r?.locked==true,syncWarning)
     }
     private fun loadLocked(){
         if(loaded)return
         try{record=store.read()}catch(_:Exception){damaged=true}
         loaded=true;publish()
     }
-    private fun save(r:LocalRecord){check(!damaged);store.write(r);record=r;publish()}
+    private fun save(r:LocalRecord){
+        check(!damaged)
+        if(record!=r)try{store.write(r);record=r}catch(e:Exception){damaged=true;fresh=false;publish();throw e}
+        publish()
+    }
     private fun schedule(){
         val r=record?:return
-        if(r.client()==null||r.pending.none{it.sendable})return
-        if(scheduler.getPendingJob(JOB)==null){
-            val result=scheduler.schedule(JobInfo.Builder(JOB,ComponentName(context,ControlSyncJob::class.java))
+        if(damaged||r.client()==null||r.pending.none{it.sendable})return
+        // A scheduler error cannot undo a durable enqueue or cause a new request ID.
+        syncWarning=try{
+            scheduler.getPendingJob(JOB)==null&&scheduler.schedule(JobInfo.Builder(JOB,ComponentName(context,ControlSyncJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
-                .setBackoffCriteria(30000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
-            check(result==JobScheduler.RESULT_SUCCESS){"Не удалось запланировать фоновую отправку."}
-        }
+                .setBackoffCriteria(30000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())!=JobScheduler.RESULT_SUCCESS
+        }catch(_:Exception){true}
+        publish()
     }
     private suspend fun <T> locked(action:()->T):T=withContext(Dispatchers.IO){mutex.withLock{loadLocked();action()}}
     suspend fun initialize()=locked{schedule()}
@@ -59,7 +65,9 @@ internal class ControlRepository private constructor(private val context:Context
         val old=record
         require(old==null||old.origin==origin){"Сначала удалите данные прежнего сервера."}
         val client=ControlApi.pair(origin,code)
-        // Do not associate persisted requests with a replacement server.
+        // A first enrollment can retain its token even if the first status request fails.
+        // Existing cached data cannot be unlocked until the original journal is verified.
+        if(old==null){save(LocalRecord(origin,client.token,client.expiresAt,null));syncLocked();schedule();return@locked}
         val remote=client.snapshot()
         require(old?.snapshot?.instanceId==null||old.snapshot.instanceId==remote.instanceId){"Серверный журнал изменился. Автоматическая отправка остановлена."}
         fresh=true
@@ -81,6 +89,7 @@ internal class ControlRepository private constructor(private val context:Context
         save(r.copy(pending=r.pending.map{if(it.id==p.id)p else it}))
     }
     private fun syncLocked():Boolean {
+        check(!damaged)
         val client=record?.client()?:run{fresh=false;publish();return false}
         try{
             applyRemote(client.snapshot())
@@ -137,15 +146,21 @@ internal class ControlRepository private constructor(private val context:Context
         replacePending(p.copy(blocked=false));schedule()
     }
     suspend fun transition(id:String,action:String)=locked{
-        val client=checkNotNull(record?.client())
-        try{if(action=="cancel")client.cancel(id) else client.transition(id,action)}
-        catch(e:ApiHttpException){if(e.status==409)syncLocked();throw e}
+        check(!damaged)
+        val r=checkNotNull(record);val client=checkNotNull(r.client())
+        try{if(action=="cancel")client.cancel(id,r.snapshot?.instanceId) else client.transition(id,action,r.snapshot?.instanceId)}
+        catch(e:ApiHttpException){
+            if(e.status==409||e.status==401)syncLocked()
+            throw e
+        }
         syncLocked();schedule()
     }
     suspend fun clear(revoke:Boolean)=locked{
         var failure=false
         if(revoke)try{record?.client()?.revoke()}catch(e:ApiHttpException){failure=e.status!=401}catch(_:Exception){failure=true}
-        scheduler.cancel(JOB);store.clear();record=null;damaged=false;fresh=false;publish()
+        scheduler.cancel(JOB)
+        try{store.clear();damaged=false}catch(e:Exception){damaged=true;record=null;fresh=false;publish();throw e}
+        record=null;fresh=false;syncWarning=false;publish()
         if(failure)throw IllegalStateException("Локальный выход выполнен. Отзыв на сервере не подтверждён.")
     }
     suspend fun backgroundSync():Boolean=locked{

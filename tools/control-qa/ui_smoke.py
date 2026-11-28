@@ -114,6 +114,9 @@ try:
         try:node('Отменить',4);break
         except AssertionError:
             adb('shell','input','swipe','500','1500','500','650','400')
+    for _ in range(3):
+        try:node('Приостановить',4);break
+        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
     tap('Приостановить');node('Приостановлено');tap('Возобновить');node('В очереди')
     tap('Отменить');node('Отменено')
     with server.lock:

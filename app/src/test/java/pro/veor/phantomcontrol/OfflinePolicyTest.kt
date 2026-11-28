@@ -1,0 +1,39 @@
+package pro.veor.phantomcontrol
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.UUID
+
+class OfflinePolicyTest {
+    private val instance=UUID.randomUUID().toString()
+    private val request=PendingRequest(UUID.randomUUID().toString(),"chat","codex:example/high","task",null)
+    private fun snapshot(id:String=instance,tasks:List<Task> = emptyList())=Snapshot(emptyList(),
+        listOf(Capability("chat",listOf(request.model))),tasks,"","disabled",setOf("durable_outbox_v1"),id)
+    @Test fun noSilentModelFallback(){
+        assertTrue(OfflinePolicy.maySend(request,snapshot()))
+        assertFalse(OfflinePolicy.maySend(request.copy(model="codex:example/low"),snapshot()))
+        assertFalse(OfflinePolicy.maySend(request.copy(kind="repair"),snapshot()))
+        assertFalse(OfflinePolicy.maySend(request,snapshot().copy(instanceId=null)))
+    }
+    @Test fun sameIdentifierDoesNotProveMatchingRequest(){
+        val exact=Task(request.id,request.kind,"queued",request.title,"",request.parentId,request.model)
+        assertTrue(OfflinePolicy.acknowledgeVisible(listOf(request),snapshot(tasks=listOf(exact))).isEmpty())
+        val conflict=OfflinePolicy.acknowledgeVisible(listOf(request),snapshot(tasks=listOf(exact.copy(title="different")))).single()
+        assertTrue(conflict.blocked)
+        assertFalse(conflict.sendable)
+    }
+    @Test fun replacedJournalRefused(){
+        assertTrue(runCatching{OfflinePolicy.reconcile(snapshot(),snapshot(UUID.randomUUID().toString()))}.isFailure)
+    }
+    @Test fun terminalHistoryPreservedButStaleRunningStateNotAsserted(){
+        val complete=Task(UUID.randomUUID().toString(),"chat","succeeded","old","answer",null,request.model)
+        val running=complete.copy(id=UUID.randomUUID().toString(),state="running")
+        val merged=OfflinePolicy.reconcile(snapshot(tasks=listOf(complete,running)),snapshot())
+        assertEquals(listOf(complete),merged.tasks)
+    }
+    @Test fun acknowledgedRequestNeverResent(){
+        val p=request.copy(attempted=true,acknowledged=true)
+        assertFalse(p.sendable)
+        assertEquals(p,OfflinePolicy.acknowledgeVisible(listOf(p),snapshot()).single())
+    }
+}

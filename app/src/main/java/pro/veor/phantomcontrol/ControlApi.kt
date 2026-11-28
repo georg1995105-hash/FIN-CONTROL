@@ -7,7 +7,7 @@ import org.json.JSONArray
 
 data class ServiceStatus(val name: String, val state: String, val detail: String)
 data class Capability(val kind: String, val models: List<String>)
-data class Task(val id: String, val kind: String, val state: String, val title: String, val result: String, val parentId: String? = null)
+data class Task(val id: String, val kind: String, val state: String, val title: String, val result: String, val parentId: String? = null, val model:String?=null)
 data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet(), val instanceId:String? = null)
 class ApiHttpException(val status:Int): Exception("Сервер отклонил запрос (HTTP $status).")
 class ControlApi private constructor(origin: String, internal val token: String?, internal val expiresAt:Long=0) {
@@ -70,7 +70,7 @@ class ControlApi private constructor(origin: String, internal val token: String?
             Capability(it.getString("kind"), (0 until a.length()).map { j -> a.getString(j) })
         }
         val tasks = objects(request("/v1/tasks").getJSONArray("tasks")).map {
-            Task(it.getString("id"), it.getString("kind"), it.getString("state"), it.getString("title"), it.optString("result"), if(it.isNull("parent_id")) null else it.getString("parent_id"))
+            Task(it.getString("id"), it.getString("kind"), it.getString("state"), it.getString("title"), it.optString("result"), if(it.isNull("parent_id")) null else it.getString("parent_id"),if(it.isNull("model"))null else it.getString("model"))
         }
         val flags=s.optJSONArray("features")
         val features=if(flags==null) emptySet() else (0 until flags.length()).map { flags.getString(it) }.toSet()
@@ -84,11 +84,12 @@ class ControlApi private constructor(origin: String, internal val token: String?
         if(instanceId!=null)body.put("instance_id",instanceId)
         return request("/v1/tasks",body).getString("id").also { require(it == id) { "Несовпадение ID задачи." } }
     }
-    fun transition(id:String,action:String) {
+    private fun taskControlBody(id:String,instanceId:String?):JSONObject=JSONObject().put("id",id).apply{if(instanceId!=null)put("instance_id",instanceId)}
+    fun transition(id:String,action:String,instanceId:String?=null) {
         require(action in setOf("pause","resume"))
-        require(request("/v1/tasks/"+action,JSONObject().put("id",id)).getString("state")==if(action=="pause")"paused" else "queued")
+        require(request("/v1/tasks/"+action,taskControlBody(id,instanceId)).getString("state")==(if(action=="pause")"paused" else "queued"))
     }
-    fun cancel(id:String) {
-        require(request("/v1/tasks/cancel",JSONObject().put("id",id)).getString("state")=="cancelled")
+    fun cancel(id:String,instanceId:String?=null) {
+        require(request("/v1/tasks/cancel",taskControlBody(id,instanceId)).getString("state")=="cancelled")
     }
 }
