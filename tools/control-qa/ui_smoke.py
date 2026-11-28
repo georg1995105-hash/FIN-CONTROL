@@ -73,9 +73,36 @@ def wait_task(title,limit=30):
 def screenshot(name):
     (OUT/(name+'.png')).write_bytes(adb('exec-out','screencap','-p'))
 
+launcher_recoveries=0
 def start():
+    """Wait for actual app UI; recover only the unrelated emulator launcher ANR."""
+    global launcher_recoveries
     adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
-    time.sleep(1)
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        try:root=dump()
+        except (subprocess.SubprocessError,ET.ParseError):
+            time.sleep(.5);continue
+        system_text=[n.get('text','') for n in root.iter('node') if n.get('package')=='android']
+        anrs=[label for label in system_text if "isn't responding" in label or "keeps stopping" in label]
+        if anrs:
+            if anrs!=["Quickstep isn't responding"] or launcher_recoveries>=2:
+                raise AssertionError('Unexpected or repeated system ANR/crash: '+str(anrs))
+            launcher_recoveries+=1
+            label='emulator-launcher-anr-'+str(launcher_recoveries)
+            screenshot(label)
+            (OUT/(label+'.xml')).write_bytes(ET.tostring(root,encoding='utf-8'))
+            button=find_node(root,'Close app',actionable=True)
+            assert button is not None and button.get('package')=='android', 'Missing system launcher ANR control'
+            x1,y1,x2,y2=map(int,re.findall(r'\d+',button.get('bounds')))
+            adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+            time.sleep(1)
+            adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
+            continue
+        if any(n.get('package')==PKG for n in root.iter('node')):
+            return
+        time.sleep(.5)
+    raise AssertionError('PHANTOM CONTROL did not reach a visible foreground UI')
 
 server=Fixture(sys.argv[1],sys.argv[2])
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -236,6 +263,10 @@ try:
     print((OUT/'result.txt').read_text())
 except Exception:
     screenshot('failure')
+    try:
+        # Capture only the app/emulator failure diagnostics in this synthetic lab.
+        (OUT/'failure-logcat.txt').write_bytes(adb('logcat','-d','-t','1500','AndroidRuntime:E','ActivityManager:I','*:S'))
+    except Exception:pass
     try:
         dump()
         (OUT/'failure-ui.xml').write_bytes(adb('shell','cat','/sdcard/control-qa.xml'))
