@@ -6,13 +6,14 @@ import secrets
 import ssl
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Fixture(ThreadingHTTPServer):
     daemon_threads=True
     def __init__(self,cert,key):
         super().__init__(('127.0.0.1',38443),Handler)
-        self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={}
+        self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version=ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert,key)
@@ -33,14 +34,15 @@ class Handler(BaseHTTPRequestHandler):
         return token is not None and hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+token)
     def do_GET(self):
         with self.server.lock:
+            if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','features':['chat_parent','cancel_queued'],'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
+                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1'],'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':['fixture-chat/high','fixture-chat/medium']}]})
             if self.path=='/v1/tasks':
                 now=time.monotonic();items=[]
                 for task in self.server.tasks.values():
                     r={k:v for k,v in task.items() if k!='due'}
-                    if task['state']!='cancelled' and now>=task['due']:r.update(state='succeeded',result='Тестовый ответ' if task['kind']=='chat' else 'Диагностика выполнена без изменений')
+                    if task['state'] not in ('cancelled','paused') and now>=task['due']:r.update(state='succeeded',result='Тестовый ответ' if task['kind']=='chat' else 'Диагностика выполнена без изменений')
                     items.append(r)
                 return self.respond(200,{'tasks':items})
             return self.respond(404,{})
@@ -50,6 +52,7 @@ class Handler(BaseHTTPRequestHandler):
             b=json.loads(self.rfile.read(n));assert isinstance(b,dict)
         except (ValueError,TypeError,AssertionError):return self.respond(400,{})
         with self.server.lock:
+            if not self.server.online:return self.respond(503,{})
             if self.path=='/v1/session':
                 if self.server.code is None or b!={'code':self.server.code}:return self.respond(401,{})
                 self.server.code=None;self.server.token=secrets.token_urlsafe(32)
@@ -59,12 +62,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.token=None;return self.respond(200,{'revoked':True})
             if self.path=='/v1/tasks/cancel':
                 task=self.server.tasks.get(b.get('id'))
-                if not task or task['state'] not in ('queued','cancelled'):return self.respond(409,{})
+                if not task or task['state'] not in ('queued','paused','cancelled'):return self.respond(409,{})
                 task.update(state='cancelled',result='Cancelled before execution.')
                 return self.respond(200,{'state':'cancelled'})
+            if self.path in ('/v1/tasks/pause','/v1/tasks/resume'):
+                task=self.server.tasks.get(b.get('id'))
+                if not task or task['state'] not in ('queued','paused'):return self.respond(409,{})
+                task['state']='paused' if self.path.endswith('/pause') else 'queued'
+                return self.respond(200,{'state':task['state']})
             if self.path=='/v1/tasks':
                 required={'request_id','kind','model','title'}
-                if not required<=set(b) or set(b)-required-{'parent_id'}:return self.respond(400,{})
+                if not required<=set(b) or set(b)-required-{'parent_id','instance_id'}:return self.respond(400,{})
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 caps={'diagnose':['local-readonly'],'chat':['fixture-chat/high','fixture-chat/medium']}
                 if b['model'] not in caps.get(b['kind'],[]):return self.respond(400,{})
                 parent=b.get('parent_id')
@@ -77,5 +86,8 @@ class Handler(BaseHTTPRequestHandler):
                 old=self.server.tasks.get(ident)
                 if old and any(old[k]!=task[k] for k in ('kind','model','parent_id','title')):return self.respond(409,{})
                 self.server.tasks.setdefault(ident,task)
+                if self.server.drop_once:
+                    self.server.drop_once=False
+                    return self.respond(503,{}) # accepted but response uncertain
                 return self.respond(200,{'id':ident})
             return self.respond(404,{})

@@ -114,10 +114,33 @@ try:
         try:node('Отменить',4);break
         except AssertionError:
             adb('shell','input','swipe','500','1500','500','650','400')
+    tap('Приостановить');node('Приостановлено');tap('Возобновить');node('В очереди')
     tap('Отменить');node('Отменено')
     with server.lock:
         assert next(t for t in server.tasks.values() if t['title']=='qa_cancel')['state']=='cancelled'
     screenshot('05-queued-cancel')
+    # Save a real local request while HTTPS is unavailable; recover after process death.
+    tap('Главная')
+    with server.lock:server.online=False
+    tap('Обновить');node('Нет актуальных данных сервера')
+    tap('Задачи')
+    enter('Поручение','qa_offline');tap('Сохранить поручение');node('Ожидает связи')
+    with server.lock:assert not any(t['title']=='qa_offline' for t in server.tasks.values())
+    adb('shell','am','force-stop',PKG);start()
+    node('Тест платежей');node('Данные устарели')
+    tap('Задачи');node('qa_offline');node('Ожидает связи')
+    with server.lock:server.online=True;server.drop_once=True
+    tap('Обновить')
+    # The fixture has accepted the UUID even though response is a 503.
+    deadline=time.monotonic()+70
+    while time.monotonic()<deadline:
+        with server.lock:
+            if any(t['title']=='qa_offline' for t in server.tasks.values()):break
+        time.sleep(.5)
+    else:raise AssertionError('Durable outbox never reached server')
+    tap('Обновить');node('qa_offline')
+    with server.lock:assert sum(t['title']=='qa_offline' for t in server.tasks.values())==1
+    screenshot('06-offline-recovery')
     tap('Главная')
     with server.lock:server.token=None
     tap('Обновить')
@@ -126,7 +149,7 @@ try:
     screenshot('03-revoked')
     adb('shell','am','force-stop',PKG);start()
     node('Подключите персональный сервер управления.')
-    (OUT/'result.txt').write_text('PASS: actual Android UI; invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, process restart.\n')
+    (OUT/'result.txt').write_text('PASS: actual Android UI; invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
     print((OUT/'result.txt').read_text())
 finally:
     server.shutdown();thread.join();server.server_close()

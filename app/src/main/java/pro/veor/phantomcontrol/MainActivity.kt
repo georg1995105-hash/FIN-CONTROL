@@ -1,6 +1,9 @@
 package pro.veor.phantomcontrol
 
 import android.os.Bundle
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import kotlinx.coroutines.flow.collect
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -55,13 +58,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-class ControlState : ViewModel() {
+class ControlState(application:Application) : AndroidViewModel(application) {
     var origin by mutableStateOf("")
     var pairingCode by mutableStateOf("")
     var connected by mutableStateOf(false); private set
     var snapshot by mutableStateOf<Snapshot?>(null); private set
     var error by mutableStateOf<String?>(null); private set
-    var busy by mutableStateOf(false); private set
+    var busy by mutableStateOf(true); private set
     var stale by mutableStateOf(true); private set
     var draft by mutableStateOf("")
     var chatDraft by mutableStateOf("")
@@ -69,114 +72,106 @@ class ControlState : ViewModel() {
     var pendingChat by mutableStateOf<String?>(null); private set
     var kind by mutableStateOf("diagnose")
     var model by mutableStateOf("")
-    private var lastSubmission: Pair<List<String>,String>? = null
-    private var api: ControlApi? = null
-    private var polling: Job? = null
-    fun startPolling() {
+    var pending by mutableStateOf<List<PendingRequest>>(emptyList());private set
+    var hasLocalData by mutableStateOf(false);private set
+    var storageDamaged by mutableStateOf(false);private set
+    var cacheLocked by mutableStateOf(false);private set
+    private val repository=ControlRepository.get(application)
+    private var polling:Job?=null
+    init {
+        viewModelScope.launch { repository.state.collect{applyLocal(it)} }
+        viewModelScope.launch {
+            try{repository.initialize()}catch(_:Exception){error="Локальная синхронизация недоступна."}
+            finally{busy=false}
+            if(repository.state.value.connected)refresh()
+        }
+    }
+    private fun applyLocal(v:LocalView){
+        v.origin?.let{origin=it};hasLocalData=v.origin!=null;storageDamaged=v.damaged;cacheLocked=v.locked
+        connected=v.connected;stale=v.stale;pending=v.pending
+        snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
+        val snap=snapshot
+        if(snap==null){chatParent=null;pendingChat=null;return}
+        val completed=snap.tasks.firstOrNull{it.id==pendingChat}
+        if(completed?.state=="succeeded"){chatParent=completed;pendingChat=null}
+        else if(completed!=null&&completed.state in setOf("failed","needs_review","cancelled"))pendingChat=null
+        if(snap.capabilities.none{it.kind==kind})kind=snap.capabilities.firstOrNull()?.kind?:""
+        val models=snap.capabilities.firstOrNull{it.kind==kind}?.models.orEmpty()
+        if(model !in models)model=models.firstOrNull()?:""
+    }
+    fun startPolling(){
         if(polling?.isActive==true)return
-        polling=viewModelScope.launch {
-            while(true){
-                delay(if(stale)30000L else 10000L)
-                if(connected && api!=null && !busy)refresh()
-            }
+        polling=viewModelScope.launch{
+            if(connected&&!busy)refresh()
+            while(true){delay(if(stale)30000L else 10000L);if(connected&&!busy)refresh()}
         }
     }
     fun stopPolling(){polling?.cancel();polling=null}
-    private fun clearSession() {
-        pairingCode="";api=null;snapshot=null;connected=false;stale=true;lastSubmission=null
-        draft="";chatDraft="";chatParent=null;pendingChat=null;model=""
-    }
-    fun disconnect() {
-        if(busy) return
-        val client=api
-        if(client==null){clearSession();error=null;return}
-        runWork {
-            try {
-                withContext(Dispatchers.IO){client.revoke()}
-                clearSession()
-            } catch(e:CancellationException){throw e}
-            catch(e:Exception) {
-                clearSession()
-                if(e !is ApiHttpException || e.status!=401)
-                    error="Локальный выход выполнен. Отзыв на сервере не подтверждён; срок сеанса ограничен 12 часами."
-            }
+    fun disconnect(){
+        if(busy)return
+        runWork{
+            repository.clear(true);pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null;model=""
         }
     }
-    fun connect() {
-        if(busy || connected) return
-        val address=try{ControlEndpoint.normalize(origin)}catch(_:Exception){
-            error="Введите корректный HTTPS-адрес.";return
-        }
+    fun clearLocal(){
+        if(busy||connected)return
+        runWork{repository.clear(false);origin="";pairingCode="";draft="";chatDraft="";chatParent=null;pendingChat=null}
+    }
+    fun connect(){
+        if(busy||connected||storageDamaged)return
+        val address=try{ControlEndpoint.normalize(origin)}catch(_:Exception){error="Введите корректный HTTPS-адрес.";return}
         val code=pairingCode.trim()
         if(!code.matches(Regex("[A-Za-z0-9_-]{43}"))){error="Введите одноразовый код подключения.";return}
         pairingCode=""
-        runWork {
-            val client=withContext(Dispatchers.IO){ControlApi.pair(address,code)}
-            api=client;connected=true;origin=address
-            applySnapshot(withContext(Dispatchers.IO){client.snapshot()})
-        }
+        runWork{repository.pair(address,code);repository.refresh()}
     }
-    private fun applySnapshot(v:Snapshot) {
-        snapshot=v;stale=false
-        val pending=v.tasks.firstOrNull{it.id==pendingChat}
-        if(pending?.state=="succeeded"){chatParent=pending;pendingChat=null}
-        else if(pending!=null && pending.state in setOf("failed","needs_review","cancelled"))pendingChat=null
-        if(v.capabilities.none{it.kind==kind})kind=v.capabilities.firstOrNull()?.kind ?: ""
-        val models=v.capabilities.firstOrNull{it.kind==kind}?.models.orEmpty()
-        if(model !in models)model=models.firstOrNull() ?: ""
-    }
-    fun refresh() {
-        val client=api ?: return
-        runWork { applySnapshot(withContext(Dispatchers.IO){client.snapshot()}) }
-    }
-    fun selectConversation(parent:Task?) {
+    fun refresh(){if(connected)runWork{repository.refresh()}}
+    fun selectConversation(parent:Task?){
         if(busy)return
-        if(parent!=null && (parent.kind!="chat" || parent.state!="succeeded" || snapshot?.features?.contains("chat_parent")!=true))return
+        if(parent!=null&&(parent.kind!="chat"||parent.state!="succeeded"||snapshot?.features?.contains("chat_parent")!=true))return
         chatParent=parent;pendingChat=null
     }
-    fun submit(selectedKind:String,selectedModel:String) {
-        val client=api ?: return
-        val isChat=selectedKind=="chat"
-        val message=if(isChat)chatDraft else draft
-        if(stale || busy || message.isBlank() || message.length>4000 || (isChat && pendingChat!=null)) return
-        if(snapshot?.capabilities?.none{it.kind==selectedKind && selectedModel in it.models} != false) return
-        val parent=if(isChat && snapshot?.features?.contains("chat_parent")==true)chatParent?.id else null
-        val content=listOf(selectedKind,selectedModel,message.trim(),parent.orEmpty())
-        val id=lastSubmission?.takeIf{it.first==content}?.second ?: UUID.randomUUID().toString()
-        lastSubmission=content to id
-        runWork {
-            withContext(Dispatchers.IO){client.submit(id,content[0],content[1],content[2],parent)}
-            lastSubmission=null
-            if(isChat){chatDraft="";if(snapshot?.features?.contains("chat_parent")==true)pendingChat=id}
-            else draft=""
-            applySnapshot(withContext(Dispatchers.IO){client.snapshot()})
+    fun canQueue(selectedKind:String,selectedModel:String):Boolean {
+        val snap=snapshot?:return false
+        return !storageDamaged&&!cacheLocked&&pending.size<20&&OfflinePolicy.durable(snap)&&
+            selectedKind in setOf("chat","diagnose")&&snap.capabilities.any{it.kind==selectedKind&&selectedModel in it.models}
+    }
+    fun submit(selectedKind:String,selectedModel:String){
+        val isChat=selectedKind=="chat";val message=if(isChat)chatDraft else draft
+        if(busy||message.isBlank()||message.length>4000||(isChat&&pendingChat!=null)||!canQueue(selectedKind,selectedModel))return
+        val parent=if(isChat&&snapshot?.features?.contains("chat_parent")==true)chatParent?.id else null
+        val id=UUID.randomUUID().toString()
+        runWork{
+            repository.enqueue(PendingRequest(id,selectedKind,selectedModel,message.trim(),parent))
+            if(isChat){chatDraft="";if(snapshot?.features?.contains("chat_parent")==true)pendingChat=id}else draft=""
+            if(connected)repository.refresh()
         }
     }
-    fun cancel(task:Task) {
-        val client=api ?: return
-        if(busy || stale || task.state!="queued" || snapshot?.features?.contains("cancel_queued")!=true)return
-        runWork {
-            try { withContext(Dispatchers.IO){client.cancel(task.id)} }
-            catch(e:ApiHttpException){
-                if(e.status!=409)throw e
-                applySnapshot(withContext(Dispatchers.IO){client.snapshot()})
-                error="Задача уже запущена или завершена. Отмена не выполнена."
-                return@runWork
-            }
-            applySnapshot(withContext(Dispatchers.IO){client.snapshot()})
-        }
+    fun discard(id:String){runWork{repository.discard(id);if(pendingChat==id)pendingChat=null}}
+    fun retry(id:String){runWork{repository.retry(id);if(connected)repository.refresh()}}
+    fun cancel(task:Task){
+        if(!connected||busy||stale||task.state !in setOf("queued","paused"))return
+        runWork{repository.transition(task.id,"cancel")}
+    }
+    fun transition(task:Task,action:String){
+        if(!connected||busy||stale)return
+        runWork{repository.transition(task.id,action)}
     }
     private fun runWork(action:suspend ()->Unit){
         if(busy)return
         busy=true;error=null
-        viewModelScope.launch {
+        viewModelScope.launch{
+            val hadSession=connected
             try{action()}catch(e:CancellationException){throw e}
             catch(e:Exception){
-                stale=true
-                if(e is ApiHttpException && e.status==401){val hadSession=connected;clearSession();error=if(hadSession)"Сеанс истёк или отозван. Подключитесь снова." else "Код недействителен, использован или истёк. Получите новый код."}
-                else error=if(e is ApiHttpException)e.message else if(!connected)"Подключение не подтверждено. Код мог быть использован; получите новый код." else "Связь или формат ответа недоступны. Проверьте подключение."
-            }
-            finally{busy=false}
+                error=when{
+                    e is ApiHttpException&&e.status==401 -> if(hadSession)"Сеанс истёк или отозван. Подключитесь снова." else "Код недействителен, использован или истёк. Получите новый код."
+                    e is ApiHttpException&&e.status==409 -> "Состояние задачи изменилось. Обновите список."
+                    e is ApiHttpException -> e.message
+                    e is IllegalStateException&&e.message?.startsWith("Локальный выход")==true -> e.message
+                    else -> "Операция не подтверждена. Сохранённые поручения не удалены."
+                }
+            }finally{busy=false}
         }
     }
 }
@@ -184,7 +179,7 @@ private val titles=listOf("Главная","Задачи","Чат","Настро
 private fun statusLabel(value:String)=when(value){
     "ok"->"Работает";"degraded"->"Нестабильно";"failed"->"Ошибка";"unknown"->"Не проверено"
     "queued"->"В очереди";"running"->"Выполняется";"succeeded"->"Завершено";"needs_review"->"Требуется проверка"
-    "disabled"->"Выключен";"cancelled"->"Отменено";else->value
+    "disabled"->"Выключен";"cancelled"->"Отменено";"paused"->"Приостановлено";"waiting_connection"->"Ожидает связи";"sent_waiting"->"Отправлено, ожидается статус";else->value
 }
 private fun kindLabel(value:String)=when(value){"diagnose"->"Диагностика (только чтение)";"develop"->"Разработка";"chat"->"Чат";else->value}
 private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная диагностика" else value
@@ -218,6 +213,9 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
         s.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         if(s.stale)Text("Нет актуальных данных сервера",color=MaterialTheme.colorScheme.onSurfaceVariant)
         val snap=s.snapshot
+        if(s.storageDamaged)Text("Локальное хранилище недоступно. Данные не перезаписаны.",color=MaterialTheme.colorScheme.error)
+        if(s.cacheLocked)Text("Сеанс отозван. Для доступа к сохранённым данным подключитесь снова.")
+        if(s.pending.isNotEmpty())Text("Локальные поручения: "+s.pending.size)
         when(page){
             0 -> {
                 if(snap==null){Text(if(s.connected)"Ожидание данных сервера." else "Подключите персональный сервер управления.");Button(onClick={if(s.connected)s.refresh() else navigate(3)},enabled=!s.busy){Text(if(s.connected)"Повторить" else "Подключение")}}
@@ -255,7 +253,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                     selected.models.forEach{m-> FilterChip(m==s.model,{s.model=m},{Text(modelLabel(m))},enabled=!s.busy)}
                     val message=if(isChat)s.chatDraft else s.draft
                     OutlinedTextField(message,{if(isChat)s.chatDraft=it else s.draft=it},Modifier.fillMaxWidth(),label={Text(if(isChat)"Сообщение" else "Поручение")},minLines=3,enabled=!s.busy)
-                    Button(onClick={s.submit(selected.kind,s.model)},enabled=!s.busy&&!s.stale&&message.isNotBlank()&&message.length<=4000&&s.model in selected.models&&(!isChat||s.pendingChat==null)){Text(if(isChat)"Отправить" else "Запустить")}
+                    Button(onClick={s.submit(selected.kind,s.model)},enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&s.canQueue(selected.kind,s.model)&&(!isChat||s.pendingChat==null)){Text(if(s.stale||!s.connected)"Сохранить поручение" else if(isChat)"Отправить" else "Запустить")}
                 }
                 Text(if(page==2)"История диалогов" else "История задач",style=MaterialTheme.typography.titleLarge)
                 val tasks=snap?.tasks.orEmpty().filter{if(page==2)it.kind=="chat" else it.kind!="chat"}
@@ -268,9 +266,14 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                             if(t.result.isNotBlank())Text(t.result)
                             if(t.kind=="chat" && t.parentId!=null)Text("Продолжение диалога",style=MaterialTheme.typography.bodySmall)
                             if(t.kind=="chat" && t.state=="succeeded" && snap?.features?.contains("chat_parent")==true)
-                                TextButton(onClick={s.selectConversation(t);scope.launch{scroll.animateScrollTo(0)}},enabled=!s.busy&&!s.stale){Text("Продолжить")}
-                            if(t.state=="queued" && snap?.features?.contains("cancel_queued")==true)
-                                OutlinedButton(onClick={s.cancel(t)},enabled=!s.busy&&!s.stale){Text("Отменить")}
+                                TextButton(onClick={s.selectConversation(t);scope.launch{scroll.animateScrollTo(0)}},enabled=!s.busy){Text("Продолжить")}
+                            val local=s.pending.firstOrNull{it.id==t.id}
+                            if(local!=null&&!local.attempted)TextButton(onClick={s.discard(t.id)},enabled=!s.busy){Text("Удалить локальное поручение")}
+                            if(local?.blocked==true)TextButton(onClick={s.retry(t.id)},enabled=!s.busy){Text("Повторить отправку")}
+                            if(local==null&&t.state in setOf("queued","paused")&&snap?.features?.contains("cancel_queued")==true)
+                                OutlinedButton(onClick={s.cancel(t)},enabled=!s.busy&&!s.stale&&s.connected){Text("Отменить")}
+                            if(local==null&&t.state in setOf("queued","paused")&&snap?.features?.contains("pause_queued")==true)
+                                OutlinedButton(onClick={s.transition(t,if(t.state=="queued")"pause" else "resume")},enabled=!s.busy&&!s.stale&&s.connected){Text(if(t.state=="queued")"Приостановить" else "Возобновить")}
                             Text(t.id,style=MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -278,13 +281,16 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
             }
             3 -> {
                 Text("Сервер управления")
-                OutlinedTextField(s.origin,{s.origin=it},Modifier.fillMaxWidth(),label={Text("HTTPS-адрес")},singleLine=true,enabled=!s.busy&&!s.connected)
+                OutlinedTextField(s.origin,{s.origin=it},Modifier.fillMaxWidth(),label={Text("HTTPS-адрес")},singleLine=true,enabled=!s.busy&&!s.connected&&!s.hasLocalData&&!s.storageDamaged)
                 if(!s.connected) OutlinedTextField(s.pairingCode,{s.pairingCode=it},Modifier.fillMaxWidth(),label={Text("Одноразовый код")},singleLine=true,visualTransformation=PasswordVisualTransformation(),enabled=!s.busy)
                 Text(if(s.connected)"Сеанс активен. Срок действия до 12 часов." else "Код действует 10 минут. Получите его через доверенный канал владельца.")
+                var confirmClear by remember { mutableStateOf(false) }
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Button(onClick={s.connect()},enabled=!s.busy&&!s.connected){Text("Подключить")}
-                    OutlinedButton(onClick={s.disconnect()},enabled=!s.busy&&s.connected){Text("Выйти")}
+                    Button(onClick={s.connect()},enabled=!s.busy&&!s.connected&&!s.storageDamaged){Text("Подключить")}
+                    OutlinedButton(onClick={if(s.pending.isEmpty())s.disconnect() else confirmClear=true},enabled=!s.busy&&s.connected){Text("Выйти")}
                 }
+                if(!s.connected&&(s.hasLocalData||s.storageDamaged))TextButton(onClick={confirmClear=true},enabled=!s.busy){Text("Удалить локальные данные")}
+                if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Удалить локальные данные?")},text={Text("Сохранённые на телефоне данные и неотправленные поручения будут удалены. Серверные задачи не отменяются.")},confirmButton={TextButton(onClick={confirmClear=false;if(s.connected)s.disconnect()else s.clearLocal()}){Text("Удалить")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Отмена")}})
                 Text("Тема оформления",style=MaterialTheme.typography.titleLarge)
                 listOf("auto" to "Авто","graphite" to "Графит","navy" to "Тёмно-синяя","light" to "Светлая").forEach{(key,label)->FilterChip(theme==key,{onTheme(key)},{Text(label)})}
             }

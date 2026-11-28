@@ -8,17 +8,19 @@ import org.json.JSONArray
 data class ServiceStatus(val name: String, val state: String, val detail: String)
 data class Capability(val kind: String, val models: List<String>)
 data class Task(val id: String, val kind: String, val state: String, val title: String, val result: String, val parentId: String? = null)
-data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet())
+data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet(), val instanceId:String? = null)
 class ApiHttpException(val status:Int): Exception("Сервер отклонил запрос (HTTP $status).")
-class ControlApi private constructor(origin: String, private val token: String?) {
+class ControlApi private constructor(origin: String, internal val token: String?, internal val expiresAt:Long=0) {
     private val endpoint = ControlEndpoint.normalize(origin)
     init { require(token == null || token.matches(Regex("[A-Za-z0-9_-]{43}"))) }
     companion object {
+        internal fun restore(origin:String,token:String,expiresAt:Long)=ControlApi(origin,token,expiresAt)
         fun pair(origin: String, code: String): ControlApi {
             require(code.matches(Regex("[A-Za-z0-9_-]{43}"))) { "Неверный формат кода." }
             val result = ControlApi(origin, null).request("/v1/session", JSONObject().put("code", code))
-            require(result.getInt("expires_in") in 1..43200)
-            return ControlApi(origin, result.getString("token"))
+            val ttl=result.getInt("expires_in")
+            require(ttl in 1..43200)
+            return ControlApi(origin, result.getString("token"),System.currentTimeMillis()+ttl*1000L)
         }
     }
     fun revoke() { require(request("/v1/session/revoke", JSONObject()).getBoolean("revoked")) }
@@ -72,12 +74,19 @@ class ControlApi private constructor(origin: String, private val token: String?)
         }
         val flags=s.optJSONArray("features")
         val features=if(flags==null) emptySet() else (0 until flags.length()).map { flags.getString(it) }.toSet()
-        return Snapshot(services, caps, tasks, s.optString("observed_at"), s.getString("autopilot"),features)
+        val instance=s.optString("instance_id", "").ifBlank{null}
+        require(instance==null || java.util.UUID.fromString(instance).toString()==instance)
+        return Snapshot(services, caps, tasks, s.optString("observed_at"), s.getString("autopilot"),features,instance)
     }
-    fun submit(id: String, kind: String, model: String, title: String, parentId:String?=null): String {
+    fun submit(id: String, kind: String, model: String, title: String, parentId:String?=null,instanceId:String?=null): String {
         val body=JSONObject().put("request_id", id).put("kind", kind).put("model", model).put("title", title)
         if(parentId!=null)body.put("parent_id",parentId)
+        if(instanceId!=null)body.put("instance_id",instanceId)
         return request("/v1/tasks",body).getString("id").also { require(it == id) { "Несовпадение ID задачи." } }
+    }
+    fun transition(id:String,action:String) {
+        require(action in setOf("pause","resume"))
+        require(request("/v1/tasks/"+action,JSONObject().put("id",id)).getString("state")==if(action=="pause")"paused" else "queued")
     }
     fun cancel(id:String) {
         require(request("/v1/tasks/cancel",JSONObject().put("id",id)).getString("state")=="cancelled")

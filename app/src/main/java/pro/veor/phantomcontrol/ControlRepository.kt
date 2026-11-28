@@ -1,0 +1,169 @@
+package pro.veor.phantomcontrol
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+internal data class LocalView(val origin:String?=null,val connected:Boolean=false,val snapshot:Snapshot?=null,
+    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false)
+
+internal class ControlRepository private constructor(private val context:Context) {
+    companion object {
+        @Volatile private var instance:ControlRepository?=null
+        fun get(context:Context)=instance?:synchronized(this){instance?:ControlRepository(context.applicationContext).also{instance=it}}
+        const val JOB=73421
+    }
+    private val mutex=Mutex()
+    private val store=OfflineStore(context)
+    private val scheduler=context.getSystemService(JobScheduler::class.java)
+    private var loaded=false
+    private var damaged=false
+    private var fresh=false
+    private var record:LocalRecord?=null
+    private val mutable=MutableStateFlow(LocalView())
+    val state:StateFlow<LocalView> = mutable
+    private fun publish(){
+        val r=record
+        mutable.value=LocalView(r?.origin,r?.client()!=null,if(r?.locked==true)null else r?.snapshot,
+            if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh,damaged,r?.locked==true)
+    }
+    private fun loadLocked(){
+        if(loaded)return
+        try{record=store.read()}catch(_:Exception){damaged=true}
+        loaded=true;publish()
+    }
+    private fun save(r:LocalRecord){check(!damaged);store.write(r);record=r;publish()}
+    private fun schedule(){
+        val r=record?:return
+        if(r.client()==null||r.pending.none{it.sendable})return
+        if(scheduler.getPendingJob(JOB)==null){
+            val result=scheduler.schedule(JobInfo.Builder(JOB,ComponentName(context,ControlSyncJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
+                .setBackoffCriteria(30000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
+            check(result==JobScheduler.RESULT_SUCCESS){"Не удалось запланировать фоновую отправку."}
+        }
+    }
+    private suspend fun <T> locked(action:()->T):T=withContext(Dispatchers.IO){mutex.withLock{loadLocked();action()}}
+    suspend fun initialize()=locked{schedule()}
+    suspend fun pair(origin:String,code:String)=locked{
+        check(!damaged){"Локальное хранилище недоступно."}
+        val old=record
+        require(old==null||old.origin==origin){"Сначала удалите данные прежнего сервера."}
+        val client=ControlApi.pair(origin,code)
+        // Do not associate persisted requests with a replacement server.
+        val remote=client.snapshot()
+        require(old?.snapshot?.instanceId==null||old.snapshot.instanceId==remote.instanceId){"Серверный журнал изменился. Автоматическая отправка остановлена."}
+        fresh=true
+        save(LocalRecord(origin,client.token,client.expiresAt,OfflinePolicy.reconcile(old?.snapshot,remote),
+            OfflinePolicy.acknowledgeVisible(old?.pending.orEmpty(),remote)))
+        schedule()
+    }
+    private fun applyRemote(remote:Snapshot){
+        val r=checkNotNull(record)
+        if(r.snapshot?.instanceId!=null && r.snapshot.instanceId!=remote.instanceId){
+            fresh=false;save(r.copy(token=null,locked=true))
+            throw IllegalStateException("Серверный журнал изменился. Автоматическая отправка остановлена.")
+        }
+        fresh=true
+        save(r.copy(snapshot=OfflinePolicy.reconcile(r.snapshot,remote),pending=OfflinePolicy.acknowledgeVisible(r.pending,remote)))
+    }
+    private fun replacePending(p:PendingRequest){
+        val r=checkNotNull(record)
+        save(r.copy(pending=r.pending.map{if(it.id==p.id)p else it}))
+    }
+    private fun syncLocked():Boolean {
+        val client=record?.client()?:run{fresh=false;publish();return false}
+        try{
+            applyRemote(client.snapshot())
+            var sent=false
+            for(original in checkNotNull(record).pending.filter{it.sendable}.take(4)){
+                val current=checkNotNull(record)
+                val remote=checkNotNull(current.snapshot)
+                if(!OfflinePolicy.maySend(original,remote)){
+                    replacePending(original.copy(blocked=true));continue
+                }
+                val attempted=original.copy(attempted=true)
+                // Commit the attempt BEFORE any network write, including uncertain responses.
+                replacePending(attempted)
+                try{
+                    client.submit(attempted.id,attempted.kind,attempted.model,attempted.title,attempted.parentId,remote.instanceId)
+                    replacePending(attempted.copy(acknowledged=true));sent=true
+                }catch(e:ApiHttpException){
+                    if(e.status in 400..499 && e.status !in listOf(401,408,429)){
+                        replacePending(attempted.copy(blocked=true));continue
+                    }
+                    throw e
+                }
+            }
+            if(sent)applyRemote(client.snapshot())
+            fresh=true;publish()
+            return checkNotNull(record).pending.any{it.sendable}
+        }catch(e:Exception){
+            fresh=false
+            if(e is ApiHttpException&&e.status==401){
+                val r=checkNotNull(record)
+                // Preserve pending data encrypted, but a confirmed revocation locks the cache.
+                try{save(r.copy(token=null,locked=true))}catch(_:Exception){record=r.copy(token=null,locked=true);damaged=true}
+            }
+            publish();throw e
+        }
+    }
+    suspend fun refresh()=locked{syncLocked();schedule()}
+    suspend fun enqueue(p:PendingRequest)=locked{
+        check(!damaged)
+        val r=checkNotNull(record);val snap=checkNotNull(r.snapshot)
+        require(!r.locked&&OfflinePolicy.maySend(p,snap)&&r.pending.size<20)
+        require(r.pending.none{it.id==p.id})
+        save(r.copy(pending=r.pending+p))
+        schedule()
+    }
+    suspend fun discard(id:String)=locked{
+        val r=checkNotNull(record);require(!r.locked)
+        val p=r.pending.single{it.id==id};require(!p.attempted)
+        save(r.copy(pending=r.pending.filter{it.id!=id}))
+    }
+    suspend fun retry(id:String)=locked{
+        val r=checkNotNull(record);require(!r.locked)
+        val p=r.pending.single{it.id==id};require(p.blocked&&!p.acknowledged)
+        replacePending(p.copy(blocked=false));schedule()
+    }
+    suspend fun transition(id:String,action:String)=locked{
+        val client=checkNotNull(record?.client())
+        try{if(action=="cancel")client.cancel(id) else client.transition(id,action)}
+        catch(e:ApiHttpException){if(e.status==409)syncLocked();throw e}
+        syncLocked();schedule()
+    }
+    suspend fun clear(revoke:Boolean)=locked{
+        var failure=false
+        if(revoke)try{record?.client()?.revoke()}catch(e:ApiHttpException){failure=e.status!=401}catch(_:Exception){failure=true}
+        scheduler.cancel(JOB);store.clear();record=null;damaged=false;fresh=false;publish()
+        if(failure)throw IllegalStateException("Локальный выход выполнен. Отзыв на сервере не подтверждён.")
+    }
+    suspend fun backgroundSync():Boolean=locked{
+        if(damaged||record?.client()==null||record?.pending?.none{it.sendable}!=false)return@locked false
+        try{syncLocked()}catch(_:Exception){record?.client()!=null&&record?.pending?.any{it.sendable}==true}
+    }
+}
+
+/** Android schedules persisted work only when there are unsent requests and a network. */
+class ControlSyncJob:JobService(){
+    private var task:Job?=null
+    override fun onStartJob(params:JobParameters):Boolean{
+        task=CoroutineScope(Dispatchers.Main.immediate).launch{
+            val retry=ControlRepository.get(applicationContext).backgroundSync()
+            if(isActive)jobFinished(params,retry)
+        }
+        return true
+    }
+    override fun onStopJob(params:JobParameters):Boolean{task?.cancel();task=null;return true}
+    override fun onDestroy(){task?.cancel();super.onDestroy()}
+}
