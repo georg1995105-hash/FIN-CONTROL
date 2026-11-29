@@ -118,7 +118,9 @@ def main(cert,key,older,current,manifest):
     next_apk=pathlib.Path(current)
     data=next_apk.read_bytes()
     assert len(data)==release['bytes'] and hashlib.sha256(data).hexdigest()==release['apkSha256']
-    assert release['versionCode']==15 and release['channel']=='candidate'
+    assert release['channel']=='candidate' and release['versionCode'] >= 2
+    previous_code = release['previousVersionCode']
+    assert previous_code == release['versionCode'] - 1
     service=Fixture(cert,key,prefix='/phantom-control')
     service.RequestHandlerClass=OtaHandler
     service.update_manifest=release
@@ -126,7 +128,7 @@ def main(cert,key,older,current,manifest):
     thread=threading.Thread(target=service.serve_forever,daemon=True);thread.start()
     try:
         adb('install','-r',str(prior),timeout=140)
-        assert installed_version(14,15), 'Initial signed release was not version 14'
+        assert installed_version(previous_code,15), 'Initial signed release has the wrong version'
         # This is a disposable emulator: explicitly permit system package install
         # while retaining the genuine Android Package Installer confirmation.
         adb('shell','appops','set',PKG,'REQUEST_INSTALL_PACKAGES','allow')
@@ -142,7 +144,7 @@ def main(cert,key,older,current,manifest):
         wait_for(selected_graphite)
         screenshot('01-prior-version-theme')
         tap('Проверить обновления')
-        locate('Доступен кандидат 0.1.0-alpha15',actionable=False)
+        locate('Доступен кандидат '+release['versionName'],actionable=False)
         screenshot('02-update-offered')
         tap('Загрузить и установить')
         # Never grant silent installation: the actual OS confirmation is required.
@@ -152,14 +154,19 @@ def main(cert,key,older,current,manifest):
              if find_node(root,t,actionable=True) is not None),None),limit=60)
         x1,y1,x2,y2=map(int,re.findall(r'\d+',button.get('bounds')))
         screenshot('03-system-installer')
+        # Completing an already verified download must not need a live backend.
+        with service.lock:
+            service.online = False
         adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
-        assert installed_version(15,100), 'Android did not install the new APK'
+        assert installed_version(release['versionCode'],100), 'Android did not install the new APK'
         adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
         tap('Настройки',scroll=False)
         locate('Графит')
         wait_for(selected_graphite)
         screenshot('04-upgraded-app')
-        (OUT/'result.txt').write_text('SIGNED_LAB_OTA_UPGRADE_14_TO_15_PASS; SYSTEM_INSTALLER_CONFIRMED; SETTINGS_PRESERVED\n')
+        (OUT/'result.txt').write_text(
+            f'SIGNED_LAB_OTA_UPGRADE_{previous_code}_TO_{release["versionCode"]}_PASS; '
+            'SYSTEM_INSTALLER_CONFIRMED; OFFLINE_INSTALL; SETTINGS_PRESERVED\n')
         print((OUT/'result.txt').read_text())
     except BaseException:
         screenshot('failure')

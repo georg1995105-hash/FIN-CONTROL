@@ -40,10 +40,10 @@ def write_overlay():
         '<application android:networkSecurityConfig="@xml/qa_network_security"/>'
         '</manifest>\n')
 
-def build(code,name,env):
+def build(code,name,env,output):
     exec_ok('gradle','--no-daemon','--console=plain',':app:clean',':app:assembleRelease')
     unsigned=ROOT/'app/build/outputs/apk/release/app-release-unsigned.apk'
-    aligned=STAGE/'aligned.apk';signed=STAGE/('alpha'+str(code)+'.apk')
+    aligned=STAGE/'aligned.apk';signed=STAGE/output
     exec_ok(TOOLS/'zipalign','-P','16','-f','4',unsigned,aligned)
     exec_ok(TOOLS/'apksigner','sign','--ks',STAGE/'lab.p12',
             '--ks-type','PKCS12','--ks-key-alias','phantom-control-lab',
@@ -77,8 +77,17 @@ def main():
     os.umask(0o077)
     STAGE.mkdir(mode=0o700,parents=True,exist_ok=True)
     original=GRADLE.read_text()
-    if original.count('versionCode = 15')!=1 or original.count('versionName = "0.1.0-alpha15"')!=1:
-        raise ValueError('Exact alpha15 source required')
+    codes = re.findall(r'(?m)^\s*versionCode = (\d+)\s*$', original)
+    names = re.findall(r'(?m)^\s*versionName = "([0-9A-Za-z.-]{1,40})"\s*$', original)
+    if len(codes) != 1 or len(names) != 1 or int(codes[0]) <= 1:
+        raise ValueError('Expected exactly one current app version')
+    current_code, current_name = int(codes[0]), names[0]
+    if len(current_name) > 35:
+        raise ValueError('Cannot create a valid adjacent lab version')
+    previous_code, previous_name = current_code - 1, current_name + '-lab'
+    code_line, name_line = f'versionCode = {current_code}', f'versionName = "{current_name}"'
+    if original.count(code_line) != 1 or original.count(name_line) != 1:
+        raise ValueError('Ambiguous version lines')
     exec_ok('openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
             '-subj','/CN=PHANTOM-OTA-LAB','-addext','basicConstraints=critical,CA:TRUE',
             '-keyout',STAGE/'ca.key','-out',STAGE/'ca.pem',quiet=True)
@@ -99,20 +108,20 @@ def main():
             '-keysize','3072','-validity','1','-dname','CN=PHANTOM-OTA-LAB',quiet=True)
     env={**os.environ,'PC_LAB_STORE_PASSWORD':password}
     try:
-        GRADLE.write_text(original.replace('versionCode = 15','versionCode = 14')
-                          .replace('versionName = "0.1.0-alpha15"',
-                                   'versionName = "0.1.0-alpha14"'))
-        cert14,_=build(14,'0.1.0-alpha14',env)
+        GRADLE.write_text(original.replace(code_line, f'versionCode = {previous_code}')
+                          .replace(name_line, f'versionName = "{previous_name}"'))
+        cert_previous,_ = build(previous_code, previous_name, env, 'prior.apk')
         GRADLE.write_text(original)
-        cert15,digest=build(15,'0.1.0-alpha15',env)
+        cert_current,digest = build(current_code, current_name, env, 'current.apk')
     finally:
         GRADLE.write_text(original)
-    if cert14!=cert15:raise ValueError('Lab upgrade signer mismatch')
-    apk=STAGE/'alpha15.apk'
+    if cert_previous != cert_current:raise ValueError('Lab upgrade signer mismatch')
+    apk=STAGE/'current.apk'
     manifest={'channel':'candidate','packageName':'pro.veor.phantomcontrol',
-              'versionCode':15,'versionName':'0.1.0-alpha15',
+              'previousVersionCode': previous_code, 'previousVersionName': previous_name,
+              'versionCode':current_code,'versionName':current_name,
               'bytes':apk.stat().st_size,'apkSha256':digest,
-              'certificateSha256':cert15,'sourceSha':os.environ['GITHUB_SHA']}
+              'certificateSha256':cert_current,'sourceSha':os.environ['GITHUB_SHA']}
     (STAGE/'manifest.json').write_text(json.dumps(manifest))
     print('ADJACENT_LAB_RELEASE_SIGNING_VERIFIED')
 

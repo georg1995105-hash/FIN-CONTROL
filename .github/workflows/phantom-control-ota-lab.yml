@@ -45,7 +45,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: python3 -B tools/control-qa/ota_signed_smoke.py "$RUNNER_TEMP/phantom-ota-fixture/leaf.pem" "$RUNNER_TEMP/phantom-ota-fixture/leaf.key" "$RUNNER_TEMP/phantom-ota-fixture/alpha14.apk" "$RUNNER_TEMP/phantom-ota-fixture/alpha15.apk" "$RUNNER_TEMP/phantom-ota-fixture/manifest.json"
+          script: python3 -B tools/control-qa/ota_signed_smoke.py "$RUNNER_TEMP/phantom-ota-fixture/leaf.pem" "$RUNNER_TEMP/phantom-ota-fixture/leaf.key" "$RUNNER_TEMP/phantom-ota-fixture/prior.apk" "$RUNNER_TEMP/phantom-ota-fixture/current.apk" "$RUNNER_TEMP/phantom-ota-fixture/manifest.json"
       - name: Upload evidence only, never APKs, keys or CA
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
