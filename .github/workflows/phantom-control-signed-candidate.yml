@@ -63,12 +63,23 @@ jobs:
           "$bt/zipalign" -P 16 -f 4 unsigned/app-release-unsigned.apk "$stage/aligned.apk"
           mkdir candidate
           apk=candidate/phantom-control.apk
-          "$bt/apksigner" sign --ks "$stage/key.p12" --ks-type PKCS12 --ks-key-alias phantom-control +            --ks-pass env:PC_RELEASE_STORE_PASSWORD --key-pass env:PC_RELEASE_STORE_PASSWORD +            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true +            --v4-signing-enabled false --out "$apk" "$stage/aligned.apk"
+          sign_args=(
+            --ks "$stage/key.p12" --ks-type PKCS12 --ks-key-alias phantom-control
+            --ks-pass env:PC_RELEASE_STORE_PASSWORD --key-pass env:PC_RELEASE_STORE_PASSWORD
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true
+            --v4-signing-enabled false --out "$apk" "$stage/aligned.apk"
+          )
+          "$bt/apksigner" sign "${sign_args[@]}"
           unset PC_RELEASE_KEYSTORE_B64 PC_RELEASE_STORE_PASSWORD
           version_code="$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' app/build.gradle.kts)"
           version_name="$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' app/build.gradle.kts)"
           digest="$(sha256sum "$apk" | cut -d ' ' -f1)"
-          python3 -B tools/verify_phantom_control_release.py "$apk" --build-tools "$bt" +            --expected-sha256 "$digest" --certificate-sha256 "$(cat docs/phantom-control-signing.sha256)" +            --version-code "$version_code" --version-name "$version_name" > candidate/verification.json
+          verify_args=(
+            --build-tools "$bt" --expected-sha256 "$digest"
+            --certificate-sha256 "$(cat docs/phantom-control-signing.sha256)"
+            --version-code "$version_code" --version-name "$version_name"
+          )
+          python3 -B tools/verify_phantom_control_release.py "$apk" "${verify_args[@]}" > candidate/verification.json
           printf '%s\n' "$GITHUB_SHA" > candidate/source-sha.txt
           cat candidate/verification.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

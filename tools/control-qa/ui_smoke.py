@@ -136,6 +136,14 @@ try:
     node('Сеанс активен. Срок действия до 12 часов.')
     node('Квоты ChatGPT');node('Обычное использование приостановлено');node('5 часов · использовано 54%')
     screenshot('12-usage')
+    tap('Проекты');tap('Тестовый проект');node('История решений');node('Записей пока нет.')
+    enter('Решение','qa_decision')
+    enter('Обоснование','qa_reason')
+    tap('Записать решение')
+    node('qa_decision');node('qa_reason')
+    with server.lock:
+        assert len(server.decisions)==1
+    screenshot('13-project-memory')
     tap('Главная')
     node('Тест платежей');node('Ошибка');node('Автопилот: Выключен')
     screenshot('01-home-failure')

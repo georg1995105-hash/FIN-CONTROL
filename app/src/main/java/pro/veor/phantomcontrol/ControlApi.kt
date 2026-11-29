@@ -124,6 +124,20 @@ class ControlApi private constructor(origin: String, internal val token: String?
         require(action in setOf("pause","resume"))
         require(request("/v1/tasks/"+action,taskControlBody(id,instanceId)).getString("state")==(if(action=="pause")"paused" else "queued"))
     }
+    internal fun projects(instance: String) = request("/v1/projects").readProjects(instance)
+
+    internal fun projectHistory(instance: String, project: String, before: Long?) =
+        request("/v1/projects/history", JSONObject().put("instance_id", instance)
+            .put("project_id", project).put("before", before ?: JSONObject.NULL))
+            .readProjectPage(instance, project, before)
+
+    internal fun recordDecision(instance: String, id: String, draft: DecisionDraft) {
+        val reply = request("/v1/projects/decisions", JSONObject().put("instance_id", instance)
+            .put("request_id", id).put("project_id", draft.projectId).put("title", draft.title)
+            .put("detail", draft.detail).put("revision", draft.revision ?: JSONObject.NULL))
+        require(reply.getString("instance_id") == instance && reply.getString("project_id") == draft.projectId &&
+            reply.getString("request_id") == id)
+    }
     fun cancel(id:String,instanceId:String?=null) {
         require(request("/v1/tasks/cancel",taskControlBody(id,instanceId)).getString("state")=="cancelled")
     }

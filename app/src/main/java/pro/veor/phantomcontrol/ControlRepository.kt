@@ -198,6 +198,22 @@ internal class ControlRepository private constructor(private val context:Context
             throw e
         }
     }
+    private suspend fun <T> projectRequest(action: (ControlApi, String) -> T): T = locked {
+        val record = checkNotNull(record)
+        val snapshot = checkNotNull(record.snapshot)
+        require(!damaged && !record.locked && "project_memory_v1" in snapshot.features)
+        try {
+            action(checkNotNull(record.client()), checkNotNull(snapshot.instanceId))
+        } catch (error: ApiHttpException) {
+            if (error.status == 401 || error.status == 409) try { syncLocked() } catch (_: Exception) {}
+            throw error
+        }
+    }
+    suspend fun projectCatalog() = projectRequest { client, instance -> client.projects(instance) }
+    suspend fun projectHistory(project: String, before: Long?) =
+        projectRequest { client, instance -> client.projectHistory(instance, project, before) }
+    suspend fun recordDecision(id: String, draft: DecisionDraft) =
+        projectRequest { client, instance -> client.recordDecision(instance, id, draft) }
     suspend fun transition(id:String,action:String)=locked{
         check(!damaged)
         val r=checkNotNull(record);val client=checkNotNull(r.client())

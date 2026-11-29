@@ -87,10 +87,16 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var storageDamaged by mutableStateOf(false);private set
     var cacheLocked by mutableStateOf(false);private set
     var syncWarning by mutableStateOf(false);private set
+    var projects by mutableStateOf<List<Project>>(emptyList());private set
+    var selectedProject by mutableStateOf<Project?>(null);private set
+    var projectPage by mutableStateOf<ProjectPage?>(null);private set
+    var projectDecisionSaved by mutableIntStateOf(0);private set
     private val repository=ControlRepository.get(application)
     private var polling:Job?=null
     private var draftWrite:Job?=null
     private var composerJournal:String?=null
+    private var projectJournal:String?=null
+    private var pendingDecision:Pair<String, DecisionDraft>?=null
     init {
         viewModelScope.launch { repository.state.collect{applyLocal(it)} }
         viewModelScope.launch {
@@ -104,6 +110,11 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         connected=v.connected;stale=v.stale;pending=v.pending;historyPages=v.history;eventPages=v.eventPages
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
         val snap=snapshot
+        val instance=snap?.instanceId
+        if(!v.connected || projectJournal!=instance || snap?.features?.contains("project_memory_v1")!=true) {
+            projects=emptyList();selectedProject=null;projectPage=null;pendingDecision=null
+            projectJournal=instance
+        }
         val composer=v.composer
         if(snap==null||composer==null){
             chatParent=null;pendingChat=null;missingChatParent=false;eventTaskId=null;historyKind=null
@@ -230,6 +241,32 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         runWork{repository.history(kind,before);applyLocal(repository.state.value)}
     }
     fun closeHistory(){if(!busy)historyKind=null}
+    fun loadProjects() {
+        if(!connected || stale || busy)return
+        runWork { projects=repository.projectCatalog() }
+    }
+    fun openProject(project:Project) {
+        if(busy || !connected || stale || project !in projects)return
+        selectedProject=project
+        projectPage=null
+        loadProjectPage(null)
+    }
+    fun loadProjectPage(before:Long?) {
+        val project=selectedProject ?: return
+        if(!connected || stale || busy)return
+        runWork { projectPage=repository.projectHistory(project.id,before) }
+    }
+    fun writeProjectDecision(draft:DecisionDraft) {
+        if(busy || !connected || stale || draft.projectId!=selectedProject?.id)return
+        val request=pendingDecision?.takeIf { it.second==draft } ?: (UUID.randomUUID().toString() to draft)
+        pendingDecision=request
+        runWork {
+            repository.recordDecision(request.first,draft)
+            pendingDecision=null
+            projectDecisionSaved++
+            projectPage=repository.projectHistory(draft.projectId,null)
+        }
+    }
     fun chooseHistoryConversation(task:Task){
         if(busy||historyKind!="chat"||task.kind!="chat"||task.state!="succeeded")return
         runWork{repository.selectConversation(task.id);applyLocal(repository.state.value);historyKind=null}
@@ -275,7 +312,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         }
     }
 }
-private val titles=listOf("Главная","Задачи","Чат","Настройки","Автопилот")
+private val titles=listOf("Главная","Задачи","Чат","Настройки","Автопилот","Проекты")
 private fun statusLabel(value:String)=when(value){
     "ok"->"Работает";"degraded"->"Нестабильно";"failed"->"Ошибка";"unknown"->"Не проверено"
     "queued"->"В очереди";"running"->"Выполняется";"succeeded"->"Завершено";"needs_review"->"Требуется проверка"
@@ -315,7 +352,13 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
     var page by rememberSaveable { mutableIntStateOf(0) }
     BackHandler(page!=0){page=0}
-    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.List,Icons.Filled.Settings,Icons.Filled.Refresh)
+    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.List,Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.List)
+    val hasProjects=s.snapshot?.features?.contains("project_memory_v1")==true
+    val availableTitles=if(hasProjects)titles else titles.dropLast(1)
+    LaunchedEffect(page,hasProjects,s.connected,s.stale) {
+        if (page==5 && hasProjects && s.projects.isEmpty()) s.loadProjects()
+        if (page==5 && !hasProjects && !s.busy) page=0
+    }
     val historyKind=s.historyKind
     if(historyKind!=null){
         val history=s.historyPages.firstOrNull{it.kind==historyKind}
@@ -373,11 +416,11 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()){
         if(maxWidth>=700.dp){
             Row(Modifier.fillMaxSize()){
-                NavigationRail { titles.forEachIndexed{i,t->NavigationRailItem(page==i,{page=i},{Icon(icons[i],t)},label={Text(t)})} }
+                NavigationRail { availableTitles.forEachIndexed{i,t->NavigationRailItem(page==i,{page=i},{Icon(icons[i],t)},label={Text(t)})} }
                 Body(Modifier.weight(1f),s,page,theme,onTheme,{page=it})
             }
         }else{
-            Scaffold(bottomBar={NavigationBar{titles.forEachIndexed{i,t->NavigationBarItem(page==i,{page=i},{Icon(icons[i],t)},label={Text(t)})}}}){
+            Scaffold(bottomBar={NavigationBar{availableTitles.forEachIndexed{i,t->NavigationBarItem(page==i,{page=i},{Icon(icons[i],t)},label={Text(t)})}}}){
                 Body(Modifier.padding(it),s,page,theme,onTheme,{page=it})
             }
         }
@@ -507,6 +550,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 }
                 Button(onClick={navigate(1)},enabled=snap?.capabilities?.any{it.kind=="diagnose"}==true){Text("Перейти к диагностике")}
             }
+            5 -> ProjectsScreen(s)
             3 -> {
                 Text("Сервер управления")
                 OutlinedTextField(s.origin,{s.origin=it},Modifier.fillMaxWidth(),label={Text("HTTPS-адрес")},singleLine=true,enabled=!s.busy&&!s.connected&&!s.hasLocalData&&!s.storageDamaged)

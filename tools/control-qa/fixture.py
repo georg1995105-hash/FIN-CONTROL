@@ -47,6 +47,8 @@ class Fixture(ThreadingHTTPServer):
         super().__init__(('127.0.0.1',38443),Handler)
         self.prefix=prefix
         self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
+        self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
+        self.decisions={}
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version=ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert,key)
@@ -78,8 +80,10 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.lock:
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
+            if self.path=='/v1/projects':
+                return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':False,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':CHAT_MODELS}]})
+                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':False,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':CHAT_MODELS}]})
             if self.path=='/v1/tasks':
                 advance_tasks(self.server.tasks,time.monotonic())
                 return self.respond(200,{'tasks':recent_tasks(self.server.tasks),'instance_id':self.server.instance_id})
@@ -96,6 +100,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.code=None;self.server.token=secrets.token_urlsafe(32)
                 return self.respond(200,{'token':self.server.token,'expires_in':43200})
             if not self.authorized():return self.respond(401,{})
+            if self.path in ('/v1/projects/history','/v1/projects/decisions'):
+                if b.get('project_id')!='fixture' or b.get('instance_id')!=self.server.instance_id:
+                    return self.respond(409,{})
+                scope={k:b[k] for k in ('instance_id','project_id')}
+                if self.path.endswith('/history'):
+                    return self.respond(200,{**scope,'next_before':None,'decisions':list(self.server.decisions.values())[::-1]})
+                entry={k:b[k] for k in ('request_id','title','detail','revision')}
+                prior=self.server.decisions.get(b['request_id'])
+                if prior is not None and any(prior[k]!=v for k,v in entry.items()):
+                    return self.respond(409,{})
+                if prior is None:
+                    entry.update(seq=len(self.server.decisions)+1,created_at=int(time.time()))
+                    self.server.decisions[b['request_id']]=entry
+                return self.respond(200,{**scope,'request_id':b['request_id']})
             advance_tasks(self.server.tasks,time.monotonic())
             if self.path=='/v1/session/revoke':
                 self.server.token=None;return self.respond(200,{'revoked':True})
