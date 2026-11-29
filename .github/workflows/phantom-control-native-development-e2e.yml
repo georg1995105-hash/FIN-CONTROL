@@ -1,0 +1,69 @@
+name: PHANTOM CONTROL native autonomous development acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: phantom-control-native-development-production
+  cancel-in-progress: false
+jobs:
+  native-development:
+    if: github.repository == 'georg1995105-hash/FIN-CONTROL' && github.ref == 'refs/heads/work/phantom-control-20261128'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: phantom-control-signed-candidate
+          run-id: '46287200772'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify unchanged signed 1.0.2 APK identity
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          python3 -B tools/verify_phantom_control_release.py candidate/phantom-control.apk \
+            --build-tools "$ANDROID_HOME/build-tools/35.0.0" \
+            --expected-sha256 b6a26375326e5968635d9b59a03ab35f604d360d82fbd69e19a001ccee493cbe \
+            --certificate-sha256 95492ab0b868d7e32547506caca265723613d61404262a7ba1670ad9615179d9 \
+            --version-code 27 --version-name 1.0.2
+      - name: Preflight temporary owner enrollment without exposing it
+        env:
+          PC_ACCEPTANCE_ENDPOINT: ${{ vars.PC_ACCEPTANCE_ENDPOINT }}
+          PC_CONTROL_E2E_PAIR: ${{ secrets.PC_CONTROL_E2E_PAIR }}
+        run: |
+          python3 - <<'PY'
+          import os,re,sys
+          if os.environ.get('PC_ACCEPTANCE_ENDPOINT') != 'https://codex.veor.pro/phantom-control':
+              sys.exit('ACCEPTANCE_CONFIG_BLOCKED: unexpected production HTTPS endpoint')
+          if not re.fullmatch(r'[A-Za-z0-9_-]{43}', os.environ.get('PC_CONTROL_E2E_PAIR', '')):
+              sys.exit('ACCEPTANCE_ACCESS_BLOCKED: owner pairing is unavailable')
+          PY
+      - name: Enable cloud-hosted Android emulator
+        run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - name: Real native Android to CONTROL to Codex to GitHub Draft PR and exact CI
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          PC_ACCEPTANCE_ENDPOINT: ${{ vars.PC_ACCEPTANCE_ENDPOINT }}
+          PC_CONTROL_E2E_PAIR: ${{ secrets.PC_CONTROL_E2E_PAIR }}
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 -B tools/production-development-e2e.py
+      - name: Publish only sanitized result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phantom-control-native-development-evidence
+          path: control-development-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 7
