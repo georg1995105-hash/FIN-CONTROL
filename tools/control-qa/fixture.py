@@ -49,6 +49,8 @@ class Fixture(ThreadingHTTPServer):
         self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
+        self.quick_actions={}
+        self.quick_runs={}
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version=ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert,key)
@@ -80,10 +82,18 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.lock:
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
+            if self.path=='/v1/actions':
+                return self.respond(200, {
+                    'instance_id':self.server.instance_id,
+                    'steps':[{'id':'health','title':'Состояние сервисов'},
+                             {'id':'quota','title':'Квоты ChatGPT'},
+                             {'id':'projects','title':'Проекты'}],
+                    'actions':[{'id':k,**v} for k,v in self.server.quick_actions.items()]
+                })
             if self.path=='/v1/projects':
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':False,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':CHAT_MODELS}]})
+                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':False,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':CHAT_MODELS}]})
             if self.path=='/v1/tasks':
                 advance_tasks(self.server.tasks,time.monotonic())
                 return self.respond(200,{'tasks':recent_tasks(self.server.tasks),'instance_id':self.server.instance_id})
@@ -100,6 +110,61 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.code=None;self.server.token=secrets.token_urlsafe(32)
                 return self.respond(200,{'token':self.server.token,'expires_in':43200})
             if not self.authorized():return self.respond(401,{})
+            if self.path.startswith('/v1/actions/'):
+                operation=self.path.split('/')[-1]
+                if operation not in ('save','delete','run','history'):
+                    return self.respond(404,{})
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                if operation=='history':
+                    if set(b)!={'instance_id'}:return self.respond(400,{})
+                    return self.respond(200,{
+                        'instance_id':self.server.instance_id,
+                        'runs':[{'id':k,'action_id':v['action_id'],'state':v['state']}
+                                for k,v in reversed(list(self.server.quick_runs.items()))][:40]})
+                try:ident=str(uuid.UUID(b['id']))
+                except (ValueError,TypeError,KeyError):return self.respond(400,{})
+                if ident!=b['id']:return self.respond(400,{})
+                if operation=='save':
+                    if set(b)!={'instance_id','id','title','steps'}:return self.respond(400,{})
+                    title=b['title'];steps=b['steps']
+                    if (not isinstance(title,str) or not 1<=len(title.strip())<=80
+                            or not isinstance(steps,list) or not 1<=len(steps)<=4
+                            or len(set(steps))!=len(steps)
+                            or any(step not in ('health','quota','projects') for step in steps)):
+                        return self.respond(400,{})
+                    data={'title':title.strip(),'steps':steps}
+                    prior=self.server.quick_actions.get(ident)
+                    if prior is not None and prior!=data:return self.respond(409,{})
+                    if prior is None:
+                        if len(self.server.quick_actions)>=12:return self.respond(400,{})
+                        self.server.quick_actions[ident]=data
+                    return self.respond(200,{'id':ident,'saved':True})
+                if operation=='delete':
+                    if set(b)!={'instance_id','id'}:return self.respond(400,{})
+                    deleted=self.server.quick_actions.pop(ident,None) is not None
+                    return self.respond(200,{'id':ident,'deleted':deleted})
+                if set(b)!={'instance_id','id','action_id'}:return self.respond(400,{})
+                action_id=b['action_id']
+                action=self.server.quick_actions.get(action_id)
+                prior=self.server.quick_runs.get(ident)
+                if prior is not None:
+                    if prior['action_id']!=action_id:return self.respond(409,{})
+                    return self.respond(200,{'id':ident,'state':prior['state'],
+                                             'report':prior['report'],'replayed':True})
+                if action is None:return self.respond(400,{})
+                results=[]
+                for step in action['steps']:
+                    payload={
+                        'health':{'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),
+                                  'fresh':True,'state':'confirmed_faults',
+                                  'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},
+                                  'services':[{'name':'Тест платежей','state':'failed'}]},
+                        'quota':{'windows':{'primary':{'usedPercent':54}}},
+                        'projects':{'projects':self.server.projects}
+                    }[step]
+                    results.append({'step':step,'state':'succeeded','data':payload})
+                self.server.quick_runs[ident]={'action_id':action_id,'state':'succeeded','report':results}
+                return self.respond(200,{'id':ident,'state':'succeeded','report':results,'replayed':False})
             if self.path in ('/v1/projects/history','/v1/projects/decisions'):
                 if b.get('project_id')!='fixture' or b.get('instance_id')!=self.server.instance_id:
                     return self.respond(409,{})
