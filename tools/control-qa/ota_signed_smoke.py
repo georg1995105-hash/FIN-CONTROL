@@ -97,6 +97,15 @@ def enter(label,value):
     if b'mInputShown=true' in adb('shell','dumpsys','input_method'):
         adb('shell','input','keyevent','4')
 
+def ensure_settings():
+    # Successful initial pairing leaves the app on Settings. A resumed
+    # installation can restore that page or return to Home.
+    root = hierarchy()
+    if find_node(root, 'Оформление', actionable=False) is not None:
+        return
+    tap('Настройки', scroll=False)
+    locate('Оформление', actionable=False, scroll=False)
+
 def selected_graphite(root):
     item=find_node(root,'Графит',actionable=True)
     if item is not None and 'true' in (item.get('selected'),item.get('checked')):
@@ -163,7 +172,7 @@ def main(cert,key,older,current,manifest):
         enter('Одноразовый код',service.issue())
         tap('Подключить',scroll=False)
         locate('Сеанс активен. Срок действия до 12 часов.',actionable=False,scroll=False)
-        tap('Настройки',scroll=False)
+        ensure_settings()
         tap('Графит')
         wait_for(selected_graphite)
         screenshot('01-prior-version-theme')
@@ -192,7 +201,7 @@ def main(cert,key,older,current,manifest):
         adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
         assert installed_version(release['versionCode'],100), 'Android did not install the new APK'
         adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
-        tap('Настройки',scroll=False)
+        ensure_settings()
         locate('Графит')
         wait_for(selected_graphite)
         screenshot('04-upgraded-app')
