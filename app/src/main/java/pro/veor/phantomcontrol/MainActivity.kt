@@ -87,6 +87,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     val currentEvents get()=eventPages.firstOrNull{it.page.id==eventTaskId}
     var historyKind by mutableStateOf<String?>(null); private set
     var historyPages by mutableStateOf<List<TaskHistoryPage>>(emptyList()); private set
+    var dialogPage by mutableStateOf<DialogPage?>(null); private set
+    var dialogMessages by mutableStateOf<List<DialogMessages>>(emptyList()); private set
     var stale by mutableStateOf(true); private set
     var composerInput by mutableStateOf(DraftTexts()); private set
     val draft get()=composerInput.task
@@ -141,6 +143,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     private fun applyLocal(v:LocalView){
         v.origin?.let{origin=it};hasLocalData=v.origin!=null;storageDamaged=v.damaged;cacheLocked=v.locked;syncWarning=v.syncWarning
         connected=v.connected;stale=v.stale;pending=v.pending;historyPages=v.history;eventPages=v.eventPages
+        dialogPage=v.dialogPage;dialogMessages=v.dialogMessages
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
         val snap=snapshot
         val instance=snap?.instanceId
@@ -314,6 +317,15 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(busy)return
         if(parent!=null&&(parent.kind!="chat"||parent.state!="succeeded"||snapshot?.features?.contains("chat_parent")!=true))return
         runWork{repository.selectConversation(parent?.id);applyLocal(repository.state.value)}
+    }
+    fun loadDialogs(query:String,before:String?=null){
+        if(!busy)runWork{repository.dialogs(query,before)}
+    }
+    fun loadDialogMessages(root:String,before:String?=null){
+        if(!busy)runWork{repository.dialogMessages(root,before)}
+    }
+    fun changeDialog(dialog:DialogSummary,operation:String,title:String?=null){
+        if(!busy)runWork{repository.changeDialog(dialog,operation,title)}
     }
     fun canQueue(selectedKind:String,selectedModel:String):Boolean {
         val snap=snapshot?:return false
@@ -558,7 +570,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
 }
 private val titles=listOf("Главная","Поручения","Чат","Настройки","Инфраструктура","Проекты","Меню","Быстрые действия","Codex","История поручений","Лимиты","Обновления и подключение","Автопилот","Диалоги","Анализ")
-private fun statusLabel(value:String)=when(value){
+internal fun statusLabel(value:String)=when(value){
     "ok"->"Работает";"degraded"->"Нестабильно";"failed"->"Ошибка";"unknown"->"Не проверено"
     "queued"->"В очереди";"running"->"Выполняется";"succeeded"->"Завершено";"needs_review"->"Требуется проверка"
     "dispatch_started"->"Вызов исполнителя начат";"requeued_before_dispatch"->"Восстановлено до запуска";"disabled"->"Выключен";"cancelled"->"Отменено";"paused"->"Приостановлено";"waiting_connection"->"Ожидает связи";"sent_waiting"->"Отправлено, ожидается статус";else->value

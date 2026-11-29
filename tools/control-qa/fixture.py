@@ -73,6 +73,7 @@ class Fixture(ThreadingHTTPServer):
     def __init__(self,cert,key,*,prefix=''):
         super().__init__(('127.0.0.1',38443),Handler)
         self.prefix=prefix
+        self.dialogs_enabled=False;self.dialog_meta={};self.dialog_changes={};self.dialog_change_ids=[];self.fail_dialog_ack_once=False
         self.work_enabled=False;self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
         self.codex_allowed=False
         self.chat_models=list(CHAT_MODELS)
@@ -134,6 +135,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/status':
                 status={'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]}
+                if self.server.dialogs_enabled:status['features'].append('conversation_index_v1')
                 if self.server.work_enabled:
                     status['features'].append('task_envelope_v1')
                     status['work']=work_projection(self.server)
@@ -154,6 +156,52 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.code=None;self.server.token=secrets.token_urlsafe(32)
                 return self.respond(200,{'token':self.server.token,'expires_in':43200})
             if not self.authorized():return self.respond(401,{})
+            if self.path.startswith('/v1/dialogs/'):
+                if not self.server.dialogs_enabled:return self.respond(404,{})
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                operation=self.path.rsplit('/',1)[1]
+                groups={}
+                for task in self.server.tasks.values():
+                    if task['kind']!='chat':continue
+                    root=task
+                    while root.get('parent_id'):root=self.server.tasks[root['parent_id']]
+                    groups.setdefault(root['id'],[]).append(task)
+                    self.server.dialog_meta.setdefault(root['id'],{'title':root['title'][:160],'revision':0,'hidden':False})
+                if operation=='list':
+                    rows=[]
+                    for root,tasks in reversed(list(groups.items())):
+                        meta=self.server.dialog_meta[root]
+                        if meta['hidden'] or b['query'].casefold() not in meta['title'].casefold():continue
+                        rows.append({'root_id':root,'title':meta['title'],'revision':meta['revision'],
+                            'updated':time.time(),'last_task_id':tasks[-1]['id'],'message_count':len(tasks),'state':tasks[-1]['state']})
+                    return self.respond(200,{'instance_id':self.server.instance_id,'dialogs':rows[:40],'has_more':False,'next_before':None})
+                if operation=='messages':
+                    rows=list(reversed(groups.get(b['root_id'],[])))
+                    if b['before'] is not None:
+                        cursor=next((i for i,t in enumerate(rows) if t['id']==b['before']),None)
+                        if cursor is None:return self.respond(400,{})
+                        rows=rows[cursor+1:]
+                    return self.respond(200,{'instance_id':self.server.instance_id,'root_id':b['root_id'],
+                        'tasks':[task_record(t) for t in rows[:40]],'has_more':len(rows)>40,
+                        'next_before':rows[39]['id'] if len(rows)>40 else None})
+                prior=self.server.dialog_changes.get(b.get('request_id'))
+                if prior:
+                    if prior['body']!=b or prior['operation']!=operation:return self.respond(409,{})
+                    self.server.dialog_change_ids.append(b['request_id'])
+                    return self.respond(200,prior['result'])
+                meta=self.server.dialog_meta.get(b.get('root_id'))
+                if not meta or meta['revision']!=b.get('revision'):return self.respond(409,{})
+                if operation=='rename':meta['title']=b['title'].strip()
+                elif operation=='archive':meta['hidden']=True
+                else:return self.respond(404,{})
+                meta['revision']+=1
+                result={'root_id':b['root_id'],**meta}
+                self.server.dialog_changes[b['request_id']]={'body':b,'operation':operation,'result':result.copy()}
+                self.server.dialog_change_ids.append(b['request_id'])
+                if self.server.fail_dialog_ack_once:
+                    self.server.fail_dialog_ack_once=False
+                    return self.respond(503,{})
+                return self.respond(200,result)
             if self.path.startswith('/v1/actions/'):
                 operation=self.path.split('/')[-1]
                 if operation not in ('save','delete','run','history'):

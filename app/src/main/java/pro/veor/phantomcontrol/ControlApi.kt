@@ -129,6 +129,28 @@ class ControlApi private constructor(origin: String, internal val token: String?
         require(request("/v1/tasks/"+action,taskControlBody(id,instanceId)).getString("state")==(if(action=="pause")"paused" else "queued"))
     }
     internal fun projects(instance: String) = request("/v1/projects").readProjects(instance)
+    internal fun dialogs(instance:String,query:String,before:String?):DialogPage {
+        val body=request("/v1/dialogs/list",JSONObject().put("instance_id",instance).put("query",query)
+            .put("before",before?:JSONObject.NULL))
+        require(body.getString("instance_id")==instance)
+        return body.readDialogPage(query,before)
+    }
+    internal fun dialogMessages(instance:String,root:String,before:String?):DialogMessages {
+        val body=request("/v1/dialogs/messages",JSONObject().put("instance_id",instance).put("root_id",root)
+            .put("before",before?:JSONObject.NULL))
+        require(body.getString("instance_id")==instance && body.getString("root_id")==root)
+        return body.readDialogMessages(before)
+    }
+    internal fun changeDialog(instance:String,dialog:DialogSummary,operation:String,title:String?) {
+        require(operation in setOf("rename","archive"))
+        val body=JSONObject().put("instance_id",instance).put("root_id",dialog.rootId).put("revision",dialog.revision)
+            .put("request_id",dialogChangeId(instance,dialog,operation,title))
+        if(operation=="rename")body.put("title",requireNotNull(title))
+        val result=request("/v1/dialogs/$operation",body)
+        require(result.getString("root_id")==dialog.rootId && result.getLong("revision")==dialog.revision+1)
+        if(operation=="archive")require(result.getBoolean("hidden"))
+        else require(result.getString("title")==title?.trim())
+    }
     internal fun developmentCatalog(instance: String) =
         request("/v1/projects/development").readDevelopmentCatalog(instance)
     internal fun developmentJobs(instance: String) =

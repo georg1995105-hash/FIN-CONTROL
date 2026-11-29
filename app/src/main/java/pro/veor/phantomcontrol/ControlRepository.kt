@@ -15,7 +15,8 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 internal data class LocalView(val origin:String?=null,val connected:Boolean=false,val snapshot:Snapshot?=null,
-    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList(),val developmentPending:PendingDevelopment? = null)
+    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList(),val developmentPending:PendingDevelopment? = null,
+    val dialogPage:DialogPage?=null,val dialogMessages:List<DialogMessages> = emptyList())
 
 internal class ControlRepository private constructor(private val context:Context) {
     companion object {
@@ -39,7 +40,9 @@ internal class ControlRepository private constructor(private val context:Context
             if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh||damaged,damaged,r?.locked==true,syncWarning,if(damaged||r?.locked==true)null else r?.composer,
             if(damaged||r?.locked==true)emptyList() else r?.history.orEmpty(),
             if(damaged||r?.locked==true)emptyList() else r?.eventPages.orEmpty(),
-            if(damaged||r?.locked==true)null else r?.developmentPending)
+            if(damaged||r?.locked==true)null else r?.developmentPending,
+            if(damaged||r?.locked==true)null else r?.dialogPage,
+            if(damaged||r?.locked==true)emptyList() else r?.dialogMessages.orEmpty())
     }
     private fun loadLocked(){
         if(loaded)return
@@ -167,6 +170,7 @@ internal class ControlRepository private constructor(private val context:Context
         require(!r.locked&&"chat_parent" in snap.features)
         val selected=if(parent==null)null else snap.tasks.firstOrNull{it.id==parent}
             ?:r.history.firstOrNull{it.kind=="chat"}?.tasks?.firstOrNull{it.id==parent}
+            ?:r.dialogMessages.flatMap{it.tasks}.firstOrNull{it.id==parent}
         require(parent==null||selected?.let{it.kind=="chat"&&it.state=="succeeded"}==true)
         val pinned=if(selected!=null&&snap.tasks.none{it.id==selected.id})snap.copy(tasks=snap.tasks.take(119)+selected) else snap
         save(r.copy(snapshot=pinned,composer=r.composer.copy(parentId=parent,pendingId=null)))
@@ -231,6 +235,24 @@ internal class ControlRepository private constructor(private val context:Context
         }
     }
     suspend fun projectCatalog() = capabilityRequest("project_memory_v1") { client, instance -> client.projects(instance) }
+    suspend fun dialogs(query:String,before:String?) = capabilityRequest("conversation_index_v1") { client, instance ->
+        val page=client.dialogs(instance,query,before)
+        save(checkNotNull(record).copy(dialogPage=page))
+    }
+    suspend fun dialogMessages(root:String,before:String?) = capabilityRequest("conversation_index_v1") { client, instance ->
+        val page=client.dialogMessages(instance,root,before)
+        val r=checkNotNull(record)
+        save(r.copy(dialogMessages=(listOf(page)+r.dialogMessages.filter{it.rootId!=root}).take(4)))
+    }
+    suspend fun changeDialog(dialog:DialogSummary,operation:String,title:String?) = capabilityRequest("conversation_index_v1") { client, instance ->
+        client.changeDialog(instance,dialog,operation,title)
+        val r=checkNotNull(record)
+        val page=r.dialogPage?.let { page -> page.copy(dialogs=page.dialogs.mapNotNull {
+            if(it.rootId!=dialog.rootId)it else if(operation=="archive")null
+            else it.copy(title=checkNotNull(title).trim(),revision=dialog.revision+1)
+        }) }
+        save(r.copy(dialogPage=page))
+    }
     suspend fun projectHistory(project: String, before: Long?) =
         capabilityRequest("project_memory_v1") { client, instance -> client.projectHistory(instance, project, before) }
     suspend fun recordDecision(id: String, draft: DecisionDraft) =

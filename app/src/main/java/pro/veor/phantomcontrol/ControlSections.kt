@@ -145,6 +145,10 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable internal fun DialogHistoryScreen(state: ControlState, onSelected: () -> Unit = {}) {
+    if(state.snapshot?.features?.contains("conversation_index_v1")==true) {
+        IndexedDialogHistory(state,onSelected)
+        return
+    }
     var query by rememberSaveable { mutableStateOf("") }
     Button(onClick={state.selectConversation(null);onSelected()},enabled=!state.busy,modifier=Modifier.fillMaxWidth()) {
         Text("Новый диалог")
@@ -162,6 +166,73 @@ import androidx.compose.ui.unit.dp
     TextButton(onClick={state.openHistory("chat")},enabled=!state.busy) { Text("Более ранние диалоги") }
 }
 
+@Composable private fun IndexedDialogHistory(state:ControlState,onSelected:()->Unit) {
+    var query by rememberSaveable { mutableStateOf(state.dialogPage?.query.orEmpty()) }
+    var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    var rename by remember { mutableStateOf<DialogSummary?>(null) }
+    var archive by remember { mutableStateOf<DialogSummary?>(null) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var requested by rememberSaveable(state.snapshot?.instanceId) { mutableStateOf(false) }
+    val canRead=state.connected && !state.stale && !state.busy
+    LaunchedEffect(canRead) {
+        if(canRead && !requested) { requested=true;state.loadDialogs(query) }
+    }
+    Button(onClick={state.selectConversation(null);onSelected()},enabled=!state.busy,
+        modifier=Modifier.fillMaxWidth()) { Text("Новый диалог") }
+    OutlinedTextField(query,{if(it.length<=160)query=it},Modifier.fillMaxWidth(),
+        label={Text("Поиск по диалогам")},singleLine=true)
+    TextButton(onClick={expanded=null;state.loadDialogs(query)},enabled=canRead) { Text("Найти диалоги") }
+    if(state.stale)Text("Сохранённая история · нет свежего подтверждения CONTROL")
+    val page=state.dialogPage
+    if(page!=null && page.query!=query)Text("Показаны результаты предыдущего поиска")
+    if(page?.dialogs?.isEmpty()==true)Text("Диалогов по этому запросу нет")
+    page?.dialogs?.forEach { dialog -> key(dialog.rootId) {
+        ControlCard(dialog.title) {
+            Text("Сообщений: ${dialog.messageCount} · ${statusLabel(dialog.state)}",
+                style=MaterialTheme.typography.bodySmall)
+            TextButton(onClick={
+                if(expanded==dialog.rootId)expanded=null else {
+                    expanded=dialog.rootId
+                    if(canRead)state.loadDialogMessages(dialog.rootId)
+                }
+            },enabled=!state.busy) { Text(if(expanded==dialog.rootId)"Свернуть диалог" else "Сообщения диалога") }
+            Row {
+                TextButton(onClick={title=dialog.title;rename=dialog},enabled=canRead) { Text("Переименовать") }
+                TextButton(onClick={archive=dialog},enabled=canRead) { Text("Удалить из списка") }
+            }
+            if(expanded==dialog.rootId) {
+                val messages=state.dialogMessages.firstOrNull{it.rootId==dialog.rootId}
+                if(messages==null)Text("Сообщения ещё не загружены")
+                else {
+                    if(messages.before!=null)TextButton(onClick={state.loadDialogMessages(dialog.rootId)},enabled=canRead) {
+                        Text("Последние сообщения")
+                    }
+                    messages.tasks.reversed().forEach { task -> key(task.id) {
+                        TaskResultCard(task,state,true) { selected -> state.selectConversation(selected);onSelected() }
+                    } }
+                    if(messages.hasMore)TextButton(onClick={state.loadDialogMessages(dialog.rootId,messages.nextBefore)},
+                        enabled=canRead) { Text("Предыдущие сообщения") }
+                }
+            }
+        }
+    } }
+    if(page?.before!=null)TextButton(onClick={expanded=null;state.loadDialogs(page.query)},enabled=canRead) {
+        Text("К началу списка")
+    }
+    if(page?.hasMore==true)TextButton(onClick={expanded=null;state.loadDialogs(page.query,page.nextBefore)},enabled=canRead) {
+        Text("Ещё диалоги")
+    }
+    rename?.let { dialog -> AlertDialog(onDismissRequest={rename=null},title={Text("Название диалога")},
+        text={OutlinedTextField(title,{if(it.length<=160)title=it},label={Text("Новое название")},singleLine=true)},
+        confirmButton={TextButton(onClick={state.changeDialog(dialog,"rename",title);rename=null},
+            enabled=canRead && title.isNotBlank() && title.all{!it.isISOControl()}) { Text("Сохранить название") }},
+        dismissButton={TextButton(onClick={rename=null}) { Text("Отмена") }}) }
+    archive?.let { dialog -> AlertDialog(onDismissRequest={archive=null},title={Text("Удалить из списка?")},
+        text={Text("«${dialog.title}» исчезнет из списка диалогов. Сообщения и аудит поручений сохранятся.")},
+        confirmButton={TextButton(onClick={state.changeDialog(dialog,"archive");archive=null},enabled=canRead) {Text("Удалить из списка")}},
+        dismissButton={TextButton(onClick={archive=null}) {Text("Отмена")}}) }
+}
+
 @Composable internal fun ChatScreen(state: ControlState, modifier: Modifier,
     onHistory: () -> Unit, onCodex: () -> Unit, onDiagnosis: () -> Unit) {
     val snapshot=state.snapshot
@@ -172,7 +243,7 @@ import androidx.compose.ui.unit.dp
     LaunchedEffect(state.chatDraft) {
         if(editor.text!=state.chatDraft) editor=TextFieldValue(state.chatDraft)
     }
-    val known=(snapshot?.tasks.orEmpty()+state.historyPages.flatMap{it.tasks}).distinctBy{it.id}.associateBy{it.id}
+    val known=(snapshot?.tasks.orEmpty()+state.historyPages.flatMap{it.tasks}+state.dialogMessages.flatMap{it.tasks}).distinctBy{it.id}.associateBy{it.id}
     var lastAttempt by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.pendingChat) { state.pendingChat?.let{lastAttempt=it} }
     val chain=remember(state.chatParent?.id,state.pendingChat,lastAttempt,known) {

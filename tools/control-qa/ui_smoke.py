@@ -471,6 +471,34 @@ try:
     node_scrolling('Формат ответа')
     node_scrolling('Копировать',enabled=True)
     screenshot('21-chat-markdown')
+    # Negotiate indexed conversation metadata after the legacy continuation scenario.
+    with server.lock:server.dialogs_enabled=True
+    node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    node_scrolling('История',reverse=True,enabled=True);tap('История')
+    node('Поиск по диалогам');node_scrolling('Найти диалоги',enabled=True)
+    enter('Поиск по диалогам','qa_unrelated');tap('Найти диалоги')
+    for attempt in range(2):
+        node_scrolling('Переименовать',enabled=True);tap('Переименовать')
+        tap('Новое название');wait_editor('qa_unrelated')
+        adb('shell','input','keyevent','KEYCODE_MOVE_END')
+        adb('shell','input','keyevent',*(['KEYCODE_DEL']*len('qa_unrelated')))
+        adb('shell','input','text','qa_dialog_named');wait_editor('qa_dialog_named')
+        adb('shell','input','keyevent','4')
+        if attempt==0:
+            with server.lock:server.fail_dialog_ack_once=True
+        tap('Сохранить название')
+        if attempt==0:node('Сервер отклонил запрос (HTTP 503).')
+    node_scrolling('qa_dialog_named')
+    with server.lock:
+        assert len(server.dialog_changes)==1
+        assert len(server.dialog_change_ids)==2 and len(set(server.dialog_change_ids))==1
+    node_scrolling('Сообщения диалога',enabled=True);tap('Сообщения диалога')
+    node_scrolling('qa_unrelated');screenshot('27-dialog-metadata')
+    adb('shell','am','force-stop',PKG);start()
+    node_scrolling('qa_dialog_named')
+    node_scrolling('Удалить из списка',enabled=True);tap('Удалить из списка');node('Удалить из списка?')
+    tap('Удалить из списка');node('Диалогов по этому запросу нет')
+    with server.lock:assert independent['id'] in server.tasks and len(server.dialog_changes)==2
     tap('Задачи')
     enter('Поручение','qa_cancel');tap('Запустить')
     # Scroll to the queued card when it is below the composer.
