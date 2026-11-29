@@ -43,8 +43,9 @@ def terminal_history(tasks,kind,before):
 
 class Fixture(ThreadingHTTPServer):
     daemon_threads=True
-    def __init__(self,cert,key):
+    def __init__(self,cert,key,*,prefix=''):
         super().__init__(('127.0.0.1',38443),Handler)
+        self.prefix=prefix
         self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version=ssl.TLSVersion.TLSv1_2
@@ -57,6 +58,15 @@ class Fixture(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a):pass
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        prefix=self.server.prefix
+        if not self.path.startswith(prefix+'/v1/'):
+            self.respond(404,{})
+            return False
+        self.path=self.path[len(prefix):]
+        return True
     def respond(self,status,payload):
         b=json.dumps(payload,ensure_ascii=False).encode()
         self.send_response(status);self.send_header('Content-Type','application/json')

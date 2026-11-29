@@ -118,7 +118,7 @@ def start():
         time.sleep(.5)
     raise AssertionError('PHANTOM CONTROL did not reach a visible foreground UI')
 
-server=Fixture(sys.argv[1],sys.argv[2])
+server=Fixture(sys.argv[1],sys.argv[2],prefix='/phantom-control')
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 try:
     adb('install','-r',sys.argv[3],timeout=120)
@@ -127,7 +127,7 @@ try:
     start()
     node('Подключите персональный сервер управления.')
     tap('Подключение')
-    enter('HTTPS-адрес','https://10.0.2.2:38443')
+    enter('HTTPS-адрес','https://10.0.2.2:38443/phantom-control/')
     enter('Одноразовый код','A'*43)
     tap('Подключить')
     node('Код недействителен, использован или истёк. Получите новый код.')
