@@ -151,6 +151,21 @@ def system_installer_button(root):
         raise AssertionError('Ambiguous Android package installer confirmation')
     return matches[0] if matches else None
 
+def installed_dialog_open(root):
+    # The system installer shows an App installed dialog above the launcher.
+    # Do not assume am start can remove that system-owned modal.
+    package='com.android.packageinstaller'
+    labels=[(n.get('text') or '').strip() for n in root.iter('node')
+            if n.get('package')==package]
+    if 'App installed.' not in labels:
+        return None
+    buttons=[n for n in root.iter('node') if n.get('package')==package and
+             n.get('clickable')=='true' and
+             (n.get('text') or '').strip().casefold()=='open']
+    if len(buttons)!=1:
+        raise AssertionError('Expected exactly one system OPEN control')
+    return buttons[0]
+
 def installed_version(code,limit=65):
     deadline=time.monotonic()+limit
     while time.monotonic()<deadline:
@@ -212,7 +227,12 @@ def main(cert,key,older,current,manifest):
         screenshot('03-system-installer')
         adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
         assert installed_version(release['versionCode'],100), 'Android did not install the new APK'
-        adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
+        # The installed modal stays in the foreground on Android 15. Click
+        # only its official OPEN button, then verify the app actually resumed.
+        launch=wait_for(installed_dialog_open,limit=40)
+        x1,y1,x2,y2=map(int,re.findall(r'\\d+',launch.get('bounds')))
+        adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+        locate('Меню',actionable=True,scroll=False,limit=45)
         ensure_settings()
         locate('Графит')
         wait_for(selected_graphite)
