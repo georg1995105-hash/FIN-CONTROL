@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickAdvancedTest {
+    @Test fun panelNegotiationPreservesExistingServerCompatibility() {
+        assertEquals(2,negotiatedQuickVersion(emptySet()))
+        assertEquals(3,negotiatedQuickVersion(setOf("quick_actions_v3")))
+        assertEquals(4,negotiatedQuickVersion(setOf("quick_actions_v3","quick_actions_v4")))
+        assertEquals("panel",QuickSettings(scope="panel").validate().scope)
+    }
     @Test fun retryKeepsOriginalRevisionAfterCatalogChanges() {
         val first=prepareQuickRun(null,4){"00000000-0000-4000-8000-000000000001"}
         assertSame(first,prepareQuickRun(first,7){error("No new ID during reconciliation")})

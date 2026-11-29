@@ -16,14 +16,16 @@ def fully_visible(node,parents):
         clip=rectangle(parent)
         if clip is not None:
             a,b,c,d=clip
-            if not (a<=x1<x2<=c and b<=y1<y2<=d):return False
+            # Compose rounds touch bounds and layout bounds separately.
+            # A one-pixel edge difference is not a clipped control.
+            if not (a-2<=x1<x2<=c+2 and b-2<=y1<y2<=d+2):return False
         parent=parents.get(parent)
     return True
 
-def find_node(root,text,actionable=False):
+def find_node(root,text,actionable=False,contains=False):
     parents={child:parent for parent in root.iter() for child in parent}
     for node in root.iter('node'):
-        if node.get('text')!=text and node.get('content-desc')!=text:
+        if not any(text in value if contains else value==text for value in (node.get('text',''),node.get('content-desc',''))):
             continue
         if not actionable:return node
         candidate=node

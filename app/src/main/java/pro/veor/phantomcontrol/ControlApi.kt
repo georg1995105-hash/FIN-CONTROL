@@ -180,11 +180,11 @@ class ControlApi private constructor(origin: String, internal val token: String?
         require(reply.getString("instance_id") == instance && reply.getString("project_id") == draft.projectId &&
             reply.getString("request_id") == id)
     }
-    internal fun quickCatalog(instance: String,advanced:Boolean=false): QuickCatalog =
-        request("/v1/actions",quickVersion=if(advanced)3 else 2).quickCatalog(instance)
+    internal fun quickCatalog(instance: String,version:Int=2): QuickCatalog =
+        request("/v1/actions",quickVersion=version).quickCatalog(instance)
 
-    internal fun quickHistory(instance: String,advanced:Boolean=false): List<QuickRunHistory> =
-        request("/v1/actions/history", JSONObject().put("instance_id", instance),if(advanced)3 else 2).quickHistory(instance)
+    internal fun quickHistory(instance: String,version:Int=2): List<QuickRunHistory> =
+        request("/v1/actions/history", JSONObject().put("instance_id", instance),version).quickHistory(instance)
 
     internal fun quickSave(instance: String, id: String, title: String, steps: List<String>,
                            previous: QuickDefinition? = null, settings:QuickSettings?=null) {

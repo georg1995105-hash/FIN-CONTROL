@@ -13,6 +13,7 @@ internal val quickStepNames = mapOf(
     "vpn" to "Проверка VPN",
     "backups" to "Резервные копии",
     "store" to "Сайт и магазин",
+    "panel" to "Анализ панели",
 )
 
 internal fun canonicalQuickId(value: String): String {
@@ -23,7 +24,7 @@ internal fun canonicalQuickId(value: String): String {
 internal val quickModes=mapOf("no_ai" to "Без ИИ","automatic" to "По необходимости",
     "analysis" to "Интеллектуальный анализ","execute" to "Разрешённое выполнение")
 internal val quickScopes=mapOf("control" to "CONTROL","vpn" to "VPN","backups" to "Бэкапы",
-    "store" to "Магазин","projects" to "Проекты")
+    "store" to "Магазин","projects" to "Проекты","panel" to "Панель")
 internal data class QuickSettings(val description:String="",val icon:String="check",val mode:String="no_ai",
     val scope:String="control",val profile:String?=null) {
     fun validate(requireProfile:Boolean=true):QuickSettings {
@@ -113,9 +114,9 @@ private fun objects(array: JSONArray): List<JSONObject> =
 
 internal fun JSONObject.quickCatalog(expectedInstance: String): QuickCatalog {
     require(canonicalQuickId(getString("instance_id")) == expectedInstance)
-    val version=optInt("schema_version",2);require(version in 2..3)
-    val maxActions=if(version==3)getJSONObject("limits").getInt("actions").also{require(it in 1..64)} else 12
-    val maxSteps=if(version==3)getJSONObject("limits").getInt("steps").also{require(it in 1..quickStepNames.size)} else 4
+    val version=optInt("schema_version",2);require(version in 2..4)
+    val maxActions=if(version>=3)getJSONObject("limits").getInt("actions").also{require(it in 1..64)} else 12
+    val maxSteps=if(version>=3)getJSONObject("limits").getInt("steps").also{require(it in 1..quickStepNames.size)} else 4
     val steps = objects(getJSONArray("steps")).map {
         val step = it.getString("id")
         require(step in quickStepNames && it.getString("title").isNotBlank())
@@ -128,15 +129,15 @@ internal fun JSONObject.quickCatalog(expectedInstance: String): QuickCatalog {
         require(title.length in 1..80 && title.isNotBlank())
         val entries = it.getJSONArray("steps").let { arr -> (0 until arr.length()).map(arr::getString) }
         require(entries.isNotEmpty() && entries.size <= maxSteps && entries.distinct().size == entries.size &&
-                entries.all { s -> s in (if(version==3)quickStepNames.keys else steps) })
+                entries.all { s -> s in (if(version>=3)quickStepNames.keys else steps) })
         val revision = if (it.has("revision")) it.getLong("revision").also { value -> require(value >= 0) } else null
-        QuickDefinition(id, title, entries, revision,if(version==3)it.getJSONObject("settings").quickSettings() else null)
+        QuickDefinition(id, title, entries, revision,if(version>=3)it.getJSONObject("settings").quickSettings() else null)
     }
     require(actions.size <= maxActions && actions.distinctBy { it.id }.size == actions.size)
-    val order=if(version==3)getJSONArray("order").let { a -> List(a.length()){canonicalQuickId(a.getString(it))} } else emptyList()
-    val revision=if(version==3)getLong("layout_revision").also{require(it>=0)} else null
-    val profiles=if(version==3)getJSONArray("analysis_profiles").let { a -> List(a.length()){a.getString(it)} } else emptyList()
-    val scopes=if(version==3)getJSONObject("scopes").let { obj -> obj.keys().asSequence().associate { name ->
+    val order=if(version>=3)getJSONArray("order").let { a -> List(a.length()){canonicalQuickId(a.getString(it))} } else emptyList()
+    val revision=if(version>=3)getLong("layout_revision").also{require(it>=0)} else null
+    val profiles=if(version>=3)getJSONArray("analysis_profiles").let { a -> List(a.length()){a.getString(it)} } else emptyList()
+    val scopes=if(version>=3)getJSONObject("scopes").let { obj -> obj.keys().asSequence().associate { name ->
         require(name in quickScopes)
         name to obj.getJSONArray(name).let { a -> List(a.length()){a.getString(it)}.toSet().also{keys->require(keys.all{it in quickStepNames})} }
     } } else emptyMap()
@@ -145,7 +146,35 @@ internal fun JSONObject.quickCatalog(expectedInstance: String): QuickCatalog {
     return QuickCatalog(expectedInstance, steps, actions, optBoolean("edit_supported", false),version,maxActions,maxSteps,order,revision,profiles,scopes)
 }
 
+internal fun negotiatedQuickVersion(features:Set<String>):Int = when {
+    "quick_actions_v4" in features -> 4
+    "quick_actions_v3" in features -> 3
+    else -> 2
+}
+
 private fun JSONObject.summary(step: String): String = when (step) {
+    "panel" -> {
+        val c=getJSONObject("counts")
+        fun count(key:String)=if(c.has(key))c.getInt(key).toString() else "неизвестно"
+        val coverage=getJSONObject("coverage")
+        val freshness=if(getBoolean("fresh"))"Снимок актуален" else "Снимок устарел"
+        val state=when(getString("state")) {
+            "no_confirmed_faults" -> "В проверенных источниках отказы не обнаружены"
+            "degraded_observations" -> "Есть несоответствия"
+            else -> "Недостаточно подтверждений"
+        }
+        val changes=when(getJSONObject("config_changes").getString("state")) {
+            "matches_reviewed_baseline" -> "Конфигурация совпадает с проверенной базой."
+            "changed_since_review" -> "Конфигурация изменилась после проверки."
+            else -> "Нет утверждённой базы для сравнения конфигурации."
+        }
+        val verified=listOf("metadata","health","nodes","hosts","profiles").count{coverage.optString(it)=="verified"}
+        "Remnawave ${optString("version","неизвестна")}. $freshness. $state. " +
+            "Источников: $verified/5. Нод: ${count("nodes")}, подключено к панели: ${count("connected_nodes")}; " +
+            "хостов: ${count("hosts")}, профилей: ${count("profiles")}, входов: ${count("inbounds")}. " +
+            "Несоответствий: ${getJSONArray("findings").length()}. $changes " +
+            "Чтения последовательные. Клиентский VPN-трафик, региональные пути, журналы и действующая конфигурация нод не проверены."
+    }
     "health", "vpn", "backups", "store" -> {
         val state = when(optString("state", "unknown")) {
             "confirmed_faults" -> "есть отказы"

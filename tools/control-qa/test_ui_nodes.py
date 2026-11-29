@@ -25,8 +25,15 @@ class UiNodesTests(unittest.TestCase):
         root=ET.fromstring('<hierarchy><node bounds="[0,0][100,100]">\n          <node clickable="true" enabled="true" bounds="[0,60][100,120]">\n            <node text="Настройки" enabled="true" bounds="[10,70][90,90]"/>\n          </node></node></hierarchy>')
         self.assertIsNotNone(find_node(root,'Настройки'))
         self.assertIsNone(find_node(root,'Настройки',True))
+        root.find('node').set('bounds','[0,0][100,119]')
+        self.assertIsNotNone(find_node(root,'Настройки',True))
         root.find('node').set('bounds','[0,0][100,130]')
         self.assertIsNotNone(find_node(root,'Настройки',True))
+    def test_report_substring_never_changes_default_exact_action_matching(self):
+        root=ET.fromstring('<hierarchy><node text="Remnawave 2.8.1. Снимок устарел."/></hierarchy>')
+        self.assertIsNone(find_node(root,'Remnawave 2.8.1.'))
+        self.assertIsNotNone(find_node(root,'Remnawave 2.8.1.',contains=True))
+        self.assertIsNone(find_node(root,'не проверены',contains=True))
     def test_editor_requires_exact_focus_and_text(self):
         root=self.root()
         self.assertIsNotNone(focused_editor(root,'qa_unrelated'))

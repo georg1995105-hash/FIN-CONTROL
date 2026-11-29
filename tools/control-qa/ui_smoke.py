@@ -46,11 +46,11 @@ def dump():
     adb('shell','uiautomator','dump','/sdcard/control-qa.xml',timeout=20)
     return ET.fromstring(adb('shell','cat','/sdcard/control-qa.xml'))
 
-def node(text,limit=35,enabled=False):
+def node(text,limit=35,enabled=False,contains=False):
     deadline=time.monotonic()+limit
     while time.monotonic()<deadline:
         try:
-            n=find_node(dump(),text,actionable=enabled)
+            n=find_node(dump(),text,actionable=enabled,contains=contains)
             if n is not None:return n
         except (subprocess.SubprocessError,ET.ParseError):pass
         time.sleep(.5)
@@ -76,9 +76,9 @@ def section(label):
     tap(target)
 
 
-def node_scrolling(text, max_swipes=5, *, reverse=False, enabled=False):
+def node_scrolling(text, max_swipes=5, *, reverse=False, enabled=False,contains=False):
     for attempt in range(max_swipes+1):
-        try:return node(text,limit=5,enabled=enabled)
+        try:return node(text,limit=5,enabled=enabled,contains=contains)
         except AssertionError:
             if attempt==max_swipes:raise
             if reverse:swipe_down()
@@ -581,6 +581,7 @@ try:
             ident=str(uuid.uuid4())
             server.tasks[ident]=dict(id=ident,kind='chat',model='codex:fixture-01/ultra',parent_id=None,state='succeeded',title='history_%02d'%i,result='Old synthetic result',due=0,updated=-i,events=[])
     tap('Чат')
+    if find_node(dump(),'Диалоги') is not None:tap('Чат')
     for _ in range(5):
         try:node('Вся история',5,enabled=True);break
         except AssertionError:swipe_up()
@@ -645,6 +646,26 @@ try:
     node_scrolling('Закрыть отчёт',reverse=True,enabled=True);tap('Закрыть отчёт')
     with server.lock:server.online=True
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    # Negotiate v4 only after preserving the earlier v2/v3 scenarios.
+    with server.lock:server.panel_feature=True
+    tap('Обновить');section('Быстрые действия');tap('Обновить список')
+    node_scrolling('Создать',reverse=True,enabled=True);tap('Создать')
+    enter('Название','qa_panel')
+    node_scrolling('Панель',enabled=True);tap('Панель')
+    node_scrolling('Анализ панели',enabled=True);tap('Анализ панели')
+    node_scrolling('Сохранить',enabled=True);tap('Сохранить')
+    with server.lock:
+        panel_id=next(k for k,v in server.quick_actions.items() if v['title']=='qa_panel')
+        assert server.quick_actions[panel_id]['steps']==['panel']
+        assert server.quick_actions[panel_id]['settings']['scope']=='panel'
+    tap('Главная');node_scrolling('qa_panel',enabled=True);tap('qa_panel')
+    node_scrolling('Remnawave 2.8.1.',contains=True)
+    node_scrolling('Открыть отчёт',enabled=True);tap('Открыть отчёт')
+    node('Отчёт действия');node_scrolling('Нет утверждённой базы',contains=True)
+    node_scrolling('не проверены.',contains=True);screenshot('30-panel-read-evidence')
+    with server.lock:
+        assert len([v for v in server.quick_runs.values() if v['action_id']==panel_id])==1
+    node_scrolling('Закрыть отчёт',reverse=True,enabled=True);tap('Закрыть отчёт')
     # The owner switch is durable and journal-bound. Fixture repairs no services.
     with server.lock:
         server.autopilot_feature=True;server.fail_autopilot_ack_once=True

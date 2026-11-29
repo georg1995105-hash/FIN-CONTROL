@@ -18,12 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
     val catalog=state.quickCatalog
     val enabled=state.connected && !state.stale && !state.busy && !state.storageDamaged && !state.cacheLocked
     val draft=state.composerInput.quickEditor
-    val advanced=catalog?.version==3
+    val advanced=(catalog?.version?:2)>=3
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var iconId by rememberSaveable { mutableStateOf<String?>(null) }
     var saveAttempted by rememberSaveable { mutableStateOf(false) }
@@ -99,7 +100,7 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
                             state.editQuickDraft(draft.copy(settings=draft.settings.copy(description=text)))
                     },label={Text("Что нужно сделать")},enabled=editable,minLines=2,maxLines=5)
                     Text("Область",style=MaterialTheme.typography.titleSmall)
-                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         catalog.scopes.keys.forEach { scope -> FilterChip(draft.settings.scope==scope,
                             {state.editQuickDraft(draft.copy(settings=draft.settings.copy(scope=scope)))},
                             {Text(quickScopes.getValue(scope))},enabled=editable) }
@@ -188,7 +189,7 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
     val catalog = state.quickCatalog
     val enabled = state.connected && !state.stale && !state.busy &&
         !state.storageDamaged && !state.cacheLocked
-    ControlCard("Мои действия", if(catalog?.version==3)"Операции в выбранной области" else "Готовые проверки без расходования квот ИИ") {
+    ControlCard("Мои действия", if((catalog?.version?:2)>=3)"Операции в выбранной области" else "Готовые проверки без расходования квот ИИ") {
         val actions = orderedQuickDefinitions(catalog?.actions.orEmpty(),state.quickOrder)
         if (actions.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

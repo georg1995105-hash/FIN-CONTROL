@@ -316,12 +316,12 @@ internal class ControlRepository private constructor(private val context:Context
     }
     suspend fun quickCatalog() =
         capabilityRequest("quick_actions_v1") { client, instance ->
-            val catalog=client.quickCatalog(instance,record?.snapshot?.features?.contains("quick_actions_v3")==true)
+            val catalog=client.quickCatalog(instance,negotiatedQuickVersion(record?.snapshot?.features.orEmpty()))
             save(checkNotNull(record).copy(quickCatalog=catalog));catalog
         }
     suspend fun quickHistory() =
         capabilityRequest("quick_actions_v1") { client, instance ->
-            val history=client.quickHistory(instance,record?.snapshot?.features?.contains("quick_actions_v3")==true)
+            val history=client.quickHistory(instance,negotiatedQuickVersion(record?.snapshot?.features.orEmpty()))
             val current=checkNotNull(record)
             val complete=history.filter{it.state in setOf("succeeded","failed","cancelled")}.map{it.id}.toSet()
             val results=current.quickResults.map{result->history.firstOrNull{it.id==result.id}?.let {

@@ -81,7 +81,7 @@ class Fixture(ThreadingHTTPServer):
         self.decisions={}
         self.autopilot_enabled=False;self.autopilot_feature=False;self.autopilot_revision=0
         self.autopilot_changes={};self.autopilot_events=[];self.fail_autopilot_ack_once=False
-        self.advanced_quick=False;self.quick_order=[];self.layout_revision=0;self.layout_changes={}
+        self.panel_feature=False;self.advanced_quick=False;self.quick_order=[];self.layout_revision=0;self.layout_changes={}
         self.quick_actions={}
         self.quick_runs={}
         self.quick_save_ids=[]
@@ -131,19 +131,21 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.fail_catalog_after_save_once:
                     self.server.fail_catalog_after_save_once=False
                     return self.respond(503,{'error':'Synthetic catalog refresh failure'})
-                advanced=self.server.advanced_quick and self.headers.get('X-Phantom-Quick-Steps')=='3'
+                panel=self.server.panel_feature and self.headers.get('X-Phantom-Quick-Steps')=='4'
+                advanced=self.server.advanced_quick and (panel or self.headers.get('X-Phantom-Quick-Steps')=='3')
                 extended=advanced or self.headers.get('X-Phantom-Quick-Steps')=='2'
                 steps=[{'id':'health','title':'Состояние сервисов'},
                        {'id':'quota','title':'Квоты ChatGPT'},
                        {'id':'projects','title':'Проекты'}]
                 if extended:steps.append({'id':'vpn','title':'Проверка VPN'})
+                if panel:steps.append({'id':'panel','title':'Анализ панели'})
                 return self.respond(200, {
                     'instance_id':self.server.instance_id,
                     'edit_supported':extended,
-                    **({'schema_version':3,'limits':{'actions':64,'steps':4},
+                    **({'schema_version':4 if panel else 3,'limits':{'actions':64,'steps':5 if panel else 4},
                         'order':self.server.quick_order,'layout_revision':self.server.layout_revision,
                         'analysis_profiles':['codex:fixture-01/ultra'],
-                        'scopes':{'control':['health','quota','projects','vpn'],'vpn':['vpn'],'projects':['projects']}}
+                        'scopes':{'control':['health','quota','projects','vpn'],'vpn':['vpn'],'projects':['projects'],**({'panel':['panel']} if panel else {})}}
                         if advanced else {}),
                     'steps':steps,
                     'actions':[{'id':k,**v} for k,v in self.server.quick_actions.items()]
@@ -156,6 +158,7 @@ class Handler(BaseHTTPRequestHandler):
                     status['features'].append('autopilot_v1');status['automation']=self.server.automation()
                     status['autopilot']='enabled' if self.server.autopilot_enabled else 'disabled'
                 if self.server.advanced_quick:status['features'].append('quick_actions_v3')
+                if self.server.panel_feature:status['features'].append('quick_actions_v4')
                 if self.server.dialogs_enabled:status['features'].append('conversation_index_v1')
                 if self.server.work_enabled:
                     status['features'].append('task_envelope_v1')
@@ -292,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
                     if (not isinstance(title,str) or not 1<=len(title.strip())<=80
                             or not isinstance(steps,list) or not 1<=len(steps)<=4
                             or len(set(steps))!=len(steps)
-                            or any(step not in ('health','quota','projects','vpn') for step in steps)):
+                            or any(step not in (('health','quota','projects','vpn','panel') if self.server.panel_feature else ('health','quota','projects','vpn')) for step in steps)):
                         return self.respond(400,{})
                     data={'title':title.strip(),'steps':steps}
                     if 'settings' in b:data['settings']=b['settings']
@@ -338,6 +341,10 @@ class Handler(BaseHTTPRequestHandler):
                                   'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},
                                   'services':[{'name':'Тест платежей','state':'failed'}]},
                         'quota':{'windows':{'primary':{'usedPercent':54}}},
+                        'panel':{'version':'2.8.1','fresh':True,'state':'insufficient_evidence',
+                            'counts':{'nodes':6,'connected_nodes':6,'hosts':45,'profiles':8,'inbounds':14},
+                            'coverage':dict.fromkeys(('metadata','health','nodes','hosts','profiles'),'verified'),
+                            'findings':[],'config_changes':{'state':'reviewed_baseline_missing','count':None}},
                         'projects':{'projects':self.server.projects},
                         'vpn':{'fresh':True,'state':'unknown',
                                'counts':{'ok':0,'degraded':0,'failed':0,'unknown':1},

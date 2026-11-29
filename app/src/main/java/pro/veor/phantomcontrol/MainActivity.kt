@@ -560,7 +560,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(busy||!connected||stale||quickCatalog?.actions?.none{it.id==actionId}!=false)return
         runWork {
             val action=quickCatalog?.actions?.single{it.id==actionId}?:return@runWork
-            quickResult=repository.quickRun(actionId,if(quickCatalog?.version==3)action.revision else null)
+            quickResult=repository.quickRun(actionId,if((quickCatalog?.version?:2)>=3)action.revision else null)
             try { quickHistory=repository.quickHistory() }
             catch(e:CancellationException) { throw e }
             catch(_:Exception) {
