@@ -66,7 +66,10 @@ def enter(label,value):
     tap(label,scroll=False)
     wait_for(lambda root: focused_editor(root))
     adb('shell','input','text',value)
-    wait_for(lambda root: focused_editor(root,value))
+    # The Android password field masks its content; confirm successful
+    # authentication with the real TLS fixture rather than reading a secret.
+    if label!='Одноразовый код':
+        wait_for(lambda root: focused_editor(root,value))
     if b'mInputShown=true' in adb('shell','dumpsys','input_method'):
         adb('shell','input','keyevent','4')
 
