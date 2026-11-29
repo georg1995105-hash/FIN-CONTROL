@@ -39,3 +39,17 @@ Large catalogs group exact server profile IDs by model; the user explicitly sele
 
 ## Alpha09 offline task event evidence
 The most recently read event page for up to 12 task IDs is retained in the same encrypted journal-bound record, with its requested cursor; invalid identities/cursors are rejected. Offline view explicitly marks cached evidence; revoked/replaced journal locks cache. No new server endpoints or repair capability. Device fixture exercises reading events after force-stop with network unavailable. Model group labels are single accessible controls, with scroll reset on group change. Pending CI.
+
+## Signed candidate verification
+
+Use Android Build Tools 35 after the GitHub build. Keep the dedicated PHANTOM CONTROL signing key in protected storage. Take the certificate fingerprint from the trusted release record and the expected APK digest from the immutable signing output. Verify the exact signed bytes before qualifying an upgrade or making the candidate available for OTA.
+
+```sh
+python3 -B tools/verify_phantom_control_release.py candidate.apk \
+  --build-tools "$ANDROID_HOME/build-tools/35.0.0" \
+  --expected-sha256 "$EXPECTED_APK_SHA256" \
+  --certificate-sha256 "$PHANTOM_CONTROL_CERT_SHA256" \
+  --version-code "$RELEASE_VERSION_CODE" --version-name "$RELEASE_VERSION_NAME"
+```
+
+The check returns the verified package, version, signer, APK digest and native ABI list. An empty ABI list means the APK declares no native libraries. The release record requires the independently provisioned signing identity and a verified candidate. [Android APK signing](https://developer.android.com/tools/apksigner)
