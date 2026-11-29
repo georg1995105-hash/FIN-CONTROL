@@ -78,7 +78,7 @@ def selected_graphite(root):
 
 def swipe_up():
     size = adb('shell', 'wm', 'size').decode()
-    match = re.findall(r'(\\d+)x(\\d+)', size)
+    match = re.findall(r'(\d+)x(\d+)', size)
     if not match:
         raise RuntimeError('Cannot determine Android display dimensions')
     width,height=map(int,match[-1])
