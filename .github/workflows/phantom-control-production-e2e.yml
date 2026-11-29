@@ -1,6 +1,9 @@
 name: PHANTOM CONTROL production acceptance
 on:
   workflow_dispatch:
+  push:
+    branches: [work/phantom-control-20261128]
+    paths: [".github/workflows/phantom-control-production-e2e.yml"]
 concurrency:
   group: phantom-control-production-acceptance
   cancel-in-progress: false
