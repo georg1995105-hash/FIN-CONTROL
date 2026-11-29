@@ -117,6 +117,9 @@ jobs:
     needs: sign
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
     env:
       PC_ACCEPTANCE_ENDPOINT: ${{ vars.PC_ACCEPTANCE_ENDPOINT }}
     steps:
@@ -127,6 +130,16 @@ jobs:
         with:
           name: phantom-control-signed-candidate
           path: candidate
+      - name: Download the previously verified signed APK for upgrade acceptance
+        if: vars.PC_UPGRADE_FROM_RUN != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PC_UPGRADE_FROM_RUN: ${{ vars.PC_UPGRADE_FROM_RUN }}
+        run: |
+          set -euo pipefail
+          [[ "$PC_UPGRADE_FROM_RUN" =~ ^[0-9]+$ ]]
+          test "$(gh run view "$PC_UPGRADE_FROM_RUN" --json conclusion --jq .conclusion)" = success
+          gh run download "$PC_UPGRADE_FROM_RUN" --name phantom-control-signed-candidate --dir previous
       - name: Enable Android emulator acceleration
         run: |
           test -e /dev/kvm

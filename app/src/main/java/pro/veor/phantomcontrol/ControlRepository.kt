@@ -6,6 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -198,10 +199,10 @@ internal class ControlRepository private constructor(private val context:Context
             throw e
         }
     }
-    private suspend fun <T> projectRequest(action: (ControlApi, String) -> T): T = locked {
+    private suspend fun <T> capabilityRequest(feature: String, action: (ControlApi, String) -> T): T = locked {
         val record = checkNotNull(record)
         val snapshot = checkNotNull(record.snapshot)
-        require(!damaged && !record.locked && "project_memory_v1" in snapshot.features)
+        require(!damaged && !record.locked && feature in snapshot.features)
         try {
             action(checkNotNull(record.client()), checkNotNull(snapshot.instanceId))
         } catch (error: ApiHttpException) {
@@ -209,11 +210,32 @@ internal class ControlRepository private constructor(private val context:Context
             throw error
         }
     }
-    suspend fun projectCatalog() = projectRequest { client, instance -> client.projects(instance) }
+    suspend fun projectCatalog() = capabilityRequest("project_memory_v1") { client, instance -> client.projects(instance) }
     suspend fun projectHistory(project: String, before: Long?) =
-        projectRequest { client, instance -> client.projectHistory(instance, project, before) }
+        capabilityRequest("project_memory_v1") { client, instance -> client.projectHistory(instance, project, before) }
     suspend fun recordDecision(id: String, draft: DecisionDraft) =
-        projectRequest { client, instance -> client.recordDecision(instance, id, draft) }
+        capabilityRequest("project_memory_v1") { client, instance -> client.recordDecision(instance, id, draft) }
+    suspend fun checkUpdate(): AppUpdate? = capabilityRequest("ota_candidate_v1") { client, _ ->
+        val update = try { client.availableUpdate() } catch (error: ApiHttpException) {
+            if (error.status == 404) return@capabilityRequest null
+            throw error
+        }
+        update.takeIf { validateUpdate(context, it) }
+    }
+    suspend fun downloadUpdate(update: AppUpdate): File = capabilityRequest("ota_candidate_v1") { client, _ ->
+        val directory = File(context.cacheDir, "updates")
+        check(directory.isDirectory || directory.mkdir())
+        val stage = File.createTempFile("download-", ".apk", directory)
+        try {
+            client.downloadUpdate(update, stage)
+            verifyUpdateArchive(context, update, stage)
+            val apk = File(directory, update.apkHash + ".apk")
+            check(stage.renameTo(apk))
+            apk
+        } finally {
+            stage.delete()
+        }
+    }
     suspend fun transition(id:String,action:String)=locked{
         check(!damaged)
         val r=checkNotNull(record);val client=checkNotNull(r.client())

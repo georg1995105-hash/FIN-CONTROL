@@ -1,7 +1,9 @@
 package pro.veor.phantomcontrol
 
 import java.net.HttpURLConnection
+import java.io.File
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -137,6 +139,39 @@ class ControlApi private constructor(origin: String, internal val token: String?
             .put("detail", draft.detail).put("revision", draft.revision ?: JSONObject.NULL))
         require(reply.getString("instance_id") == instance && reply.getString("project_id") == draft.projectId &&
             reply.getString("request_id") == id)
+    }
+    internal fun availableUpdate() = request("/v1/updates/manifest").readUpdate()
+
+    internal fun downloadUpdate(update: AppUpdate, file: File) {
+        val connection = ControlEndpoint.url(endpoint, "/v1/updates/apk").openConnection() as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 8000
+            connection.readTimeout = 15000
+            connection.useCaches = false
+            connection.setRequestProperty("Accept", APK_TYPE)
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.setRequestProperty("Authorization", "Bearer " + checkNotNull(token))
+            if (connection.responseCode != 200) throw ApiHttpException(connection.responseCode)
+            require(connection.contentType == APK_TYPE && connection.contentLengthLong == update.bytes)
+            val digest = MessageDigest.getInstance("SHA-256")
+            var received = 0L
+            connection.inputStream.use { input ->
+                file.outputStream().use { output ->
+                    val buffer = ByteArray(65536)
+                    while (true) {
+                        val size = input.read(buffer)
+                        if (size < 0) break
+                        received += size
+                        require(received <= update.bytes)
+                        digest.update(buffer, 0, size)
+                        output.write(buffer, 0, size)
+                    }
+                    output.fd.sync()
+                }
+            }
+            require(received == update.bytes && digest.digest().asHex() == update.apkHash)
+        } finally { connection.disconnect() }
     }
     fun cancel(id:String,instanceId:String?=null) {
         require(request("/v1/tasks/cancel",taskControlBody(id,instanceId)).getString("state")=="cancelled")

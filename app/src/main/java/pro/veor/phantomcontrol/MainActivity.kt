@@ -16,6 +16,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,7 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -35,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancelAndJoin
 import java.util.UUID
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     private lateinit var state: ControlState
@@ -91,6 +96,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var selectedProject by mutableStateOf<Project?>(null);private set
     var projectPage by mutableStateOf<ProjectPage?>(null);private set
     var projectDecisionSaved by mutableIntStateOf(0);private set
+    var updateCandidate by mutableStateOf<AppUpdate?>(null);private set
+    var updateChecked by mutableStateOf(false);private set
     private val repository=ControlRepository.get(application)
     private var polling:Job?=null
     private var draftWrite:Job?=null
@@ -114,6 +121,10 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(!v.connected || projectJournal!=instance || snap?.features?.contains("project_memory_v1")!=true) {
             projects=emptyList();selectedProject=null;projectPage=null;pendingDecision=null
             projectJournal=instance
+        }
+        if (!v.connected || snap?.features?.contains("ota_candidate_v1") != true) {
+            updateCandidate=null
+            updateChecked=false
         }
         val composer=v.composer
         if(snap==null||composer==null){
@@ -267,6 +278,18 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             projectPage=repository.projectHistory(draft.projectId,null)
         }
     }
+    fun checkForUpdate() {
+        if (busy || !connected || stale) return
+        runWork {
+            updateCandidate=repository.checkUpdate()
+            updateChecked=true
+        }
+    }
+    fun stageUpdate(onReady:(File)->Unit) {
+        val update=updateCandidate ?: return
+        if (busy || !connected || stale) return
+        runWork { onReady(repository.downloadUpdate(update)) }
+    }
     fun chooseHistoryConversation(task:Task){
         if(busy||historyKind!="chat"||task.kind!="chat"||task.state!="succeeded")return
         runWork{repository.selectConversation(task.id);applyLocal(repository.state.value);historyKind=null}
@@ -352,7 +375,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
     var page by rememberSaveable { mutableIntStateOf(0) }
     BackHandler(page!=0){page=0}
-    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.List,Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.List)
+    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.Email,Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build)
     val hasProjects=s.snapshot?.features?.contains("project_memory_v1")==true
     val availableTitles=if(hasProjects)titles else titles.dropLast(1)
     LaunchedEffect(page,hasProjects,s.connected,s.stale) {
@@ -420,7 +443,18 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 Body(Modifier.weight(1f),s,page,theme,onTheme,{page=it})
             }
         }else{
-            Scaffold(bottomBar={NavigationBar{availableTitles.forEachIndexed{i,t->NavigationBarItem(page==i,{page=i},{Icon(icons[i],t)},label={Text(t)})}}}){
+            val compact = availableTitles.size == 6 && maxWidth < 420.dp
+            Scaffold(bottomBar={
+                NavigationBar {
+                    availableTitles.forEachIndexed { i, title ->
+                        NavigationBarItem(page==i, { page=i }, { Icon(icons[i], title) }, label={
+                            Text(title, maxLines=1, softWrap=false, overflow=TextOverflow.Ellipsis,
+                                style=if(compact) MaterialTheme.typography.labelSmall.copy(fontSize=10.sp,letterSpacing=0.sp)
+                                      else MaterialTheme.typography.labelMedium)
+                        })
+                    }
+                }
+            }){
                 Body(Modifier.padding(it),s,page,theme,onTheme,{page=it})
             }
         }
@@ -564,6 +598,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 if(!s.connected&&(s.hasLocalData||s.storageDamaged))TextButton(onClick={confirmClear=true},enabled=!s.busy){Text("Удалить локальные данные")}
                 if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Удалить локальные данные?")},text={Text("Сохранённые на телефоне данные и неотправленные поручения будут удалены. Серверные задачи не отменяются.")},confirmButton={TextButton(onClick={confirmClear=false;if(s.connected)s.disconnect()else s.clearLocal()}){Text("Удалить")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Отмена")}})
                 if (snap?.features?.contains("codex_usage_v1") == true) CodexQuotaCard(snap.codexUsage, s.stale)
+                if (snap?.features?.contains("ota_candidate_v1") == true) UpdateSection(s)
                 Text("Тема оформления",style=MaterialTheme.typography.titleLarge)
                 listOf("auto" to "Авто","graphite" to "Графит","navy" to "Тёмно-синяя","light" to "Светлая").forEach{(key,label)->FilterChip(theme==key,{onTheme(key)},{Text(label)})}
             }

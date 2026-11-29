@@ -50,23 +50,54 @@ def enter(label, value, *, visible):
         adb('shell', 'input', 'keyevent', '4')
 
 
+def verified_artifact(directory, source=None):
+    apk = directory / 'phantom-control.apk'
+    metadata = json.loads((directory / 'verification.json').read_text())
+    if source and (directory / 'source-sha.txt').read_text().strip() != source:
+        raise ValueError('Candidate source revision mismatch')
+    with apk.open('rb') as file:
+        if hashlib.file_digest(file, 'sha256').hexdigest() != metadata['apkSha256']:
+            raise ValueError('Candidate digest mismatch')
+    return apk, metadata
+
+
+def start():
+    adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '0')
+    adb('shell', 'input', 'keyevent', '82')
+    adb('shell', 'am', 'start', '-W', '-n', 'pro.veor.phantomcontrol/.MainActivity')
+    tap('Подключение')
+
+
+def selected_graphite(root):
+    node = find_node(root, 'Графит', actionable=True)
+    if node is not None and 'true' in (node.get('selected'), node.get('checked')):
+        return node
+    return None
+
+
 def main(candidate):
     endpoint = os.environ['PC_ACCEPTANCE_ENDPOINT']
     url = urllib.parse.urlsplit(endpoint)
     if (url.scheme, url.path) != ('https', '/phantom-control') or not url.hostname:
         raise ValueError('An explicit HTTPS deployment endpoint is required')
-    apk = candidate / 'phantom-control.apk'
-    metadata = json.loads((candidate / 'verification.json').read_text())
-    if (candidate / 'source-sha.txt').read_text().strip() != os.environ['GITHUB_SHA']:
-        raise ValueError('Candidate source revision mismatch')
-    with apk.open('rb') as file:
-        if hashlib.file_digest(file, 'sha256').hexdigest() != metadata['apkSha256']:
-            raise ValueError('Candidate digest mismatch')
+    apk, metadata = verified_artifact(candidate, os.environ['GITHUB_SHA'])
+    previous = candidate.with_name('previous')
+    upgrade = previous.is_dir()
+    if upgrade:
+        prior_apk, prior = verified_artifact(previous)
+        if (prior['packageName'] != metadata['packageName'] or prior['certificateSha256'] != metadata['certificateSha256']
+                or prior['versionCode'] >= metadata['versionCode']):
+            raise ValueError('Invalid previous signed version')
+        adb('install', '-r', str(prior_apk), timeout=120)
+        start()
+        tap('Графит')
+        wait_for(selected_graphite)
+        adb('shell', 'am', 'force-stop', 'pro.veor.phantomcontrol')
     adb('install', '-r', str(apk), timeout=120)
-    adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '0')
-    adb('shell', 'input', 'keyevent', '82')
-    adb('shell', 'am', 'start', '-W', '-n', 'pro.veor.phantomcontrol/.MainActivity')
-    tap('Подключение')
+    start()
+    if upgrade:
+        wait_for(selected_graphite)
+        print('SIGNED_UPGRADE_OVER_PREVIOUS_PRESERVED_SETTINGS')
     enter('HTTPS-адрес', endpoint, visible=True)
     enter('Одноразовый код', 'A' * 43, visible=False)
     tap('Подключить')
