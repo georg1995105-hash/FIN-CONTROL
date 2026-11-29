@@ -1,6 +1,9 @@
 name: PHANTOM CONTROL native autonomous development acceptance
 on:
   workflow_dispatch:
+  push:
+    branches: [work/phantom-control-20261128]
+    paths: ["tools/production-development-e2e.py"]
 permissions:
   contents: read
   actions: read
