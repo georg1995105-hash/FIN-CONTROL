@@ -12,6 +12,7 @@ internal data class DevelopmentJob(val id: String, val state: String, val commit
 /** A prepared Git candidate is not the final result: its draft PR and independent CI
  * arrive later from the publisher. Keep observing while the app is in foreground.
  * Terminal failures and independently verified final CI results need no polling.
+ * A prepared job also stops polling when its publication requires manual review.
  */
 internal fun DevelopmentJob.needsProgressPolling(): Boolean = when (state) {
     "queued", "running" -> true
