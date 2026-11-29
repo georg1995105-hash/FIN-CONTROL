@@ -64,11 +64,13 @@ def tap(text):
 def section(label):
     # Narrow phones use four stable destinations; large tablets expose the
     # full navigation rail. Both must reach exactly the same content.
-    if os.environ.get('CONTROL_QA_FORM_FACTOR','phone')=='phone':
+    if label=='Настройки':
         tap('Меню')
-        tap({'Настройки':'Настройки и подключение',
-             'Автопилот':'Автопилот и состояние',
-             'Проекты':'Проекты и решения',
+        tap('Настройки')
+    elif os.environ.get('CONTROL_QA_FORM_FACTOR','phone')=='phone':
+        tap('Меню')
+        tap({'Автопилот':'Инфраструктура',
+             'Проекты':'Проекты',
              'Быстрые действия':'Быстрые действия'}[label])
     else:
         tap(label)
@@ -173,9 +175,10 @@ try:
         # Android window behind a light MaterialTheme, making text unreadable.
         bg=pixel_rgb(adb('exec-out','screencap',timeout=40),
                      width//2,height//2,width=width,height=height)
-        assert bg==(240,242,244), f'Wrong tablet background in light auto theme: {bg}'
+        assert bg in ((240,242,244),(229,232,237)), (
+            f'Wrong tablet palette background/card in light auto theme: {bg}')
         (OUT/'tablet-background.txt').write_text(f'light auto: {bg}\n')
-    node('Подключите персональный сервер управления.')
+    node('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.')
     tap('Подключение')
     enter('HTTPS-адрес','https://10.0.2.2:38443/phantom-control/')
     enter('Одноразовый код','A'*43)
