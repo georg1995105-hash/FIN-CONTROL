@@ -230,7 +230,7 @@ def main(cert,key,older,current,manifest):
         # The installed modal stays in the foreground on Android 15. Click
         # only its official OPEN button, then verify the app actually resumed.
         launch=wait_for(installed_dialog_open,limit=40)
-        x1,y1,x2,y2=map(int,re.findall(r'\\d+',launch.get('bounds')))
+        x1,y1,x2,y2=map(int,re.findall(r'\d+',launch.get('bounds')))
         adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
         locate('Меню',actionable=True,scroll=False,limit=45)
         ensure_settings()
