@@ -9,6 +9,20 @@ internal data class DevelopmentCatalog(val projects: List<DevelopmentProject>)
 internal data class DevelopmentJob(val id: String, val state: String, val commit: String?,
     val publicationState: String? = null, val pullRequestUrl: String? = null,
     val ciState: String? = null)
+/** A prepared Git candidate is not the final result: its draft PR and independent CI
+ * arrive later from the publisher. Keep observing while the app is in foreground.
+ * Terminal failures and independently verified final CI results need no polling.
+ */
+internal fun DevelopmentJob.needsProgressPolling(): Boolean = when (state) {
+    "queued", "running" -> true
+    "prepared" -> when (publicationState) {
+        "needs_review" -> false
+        "draft_pr" -> ciState != "passed" && ciState != "failed"
+        else -> true
+    }
+    else -> false
+}
+
 internal data class DevelopmentRequest(val id: String, val project: String, val base: String,
     val profile: String, val prompt: String, val paths: List<String>)
 internal data class DevelopmentReceipt(val id: String, val state: String, val commit: String?)
