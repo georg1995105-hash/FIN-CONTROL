@@ -3,6 +3,8 @@ on:
   push:
     branches: [work/phantom-control-20261128]
     paths:
+      - "app/src/main/java/pro/veor/phantomcontrol/AppUpdate.kt"
+      - "app/src/main/java/pro/veor/phantomcontrol/UpdateSection.kt"
       - "tools/control-qa/ota_signed_smoke.py"
       - "tools/control-qa/build_lab_ota.py"
       - ".github/workflows/phantom-control-ota-lab.yml"
