@@ -10,8 +10,8 @@ android {
         applicationId = "pro.veor.phantomcontrol"
         minSdk = 28
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.1.0-alpha14"
+        versionCode = 15
+        versionName = "0.1.0-alpha15"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
