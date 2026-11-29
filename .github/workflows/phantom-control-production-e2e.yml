@@ -1,0 +1,57 @@
+name: PHANTOM CONTROL production acceptance
+on:
+  workflow_dispatch:
+concurrency:
+  group: phantom-control-production-acceptance
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-signed-apk:
+    if: github.repository == 'georg1995105-hash/FIN-CONTROL' && github.ref == 'refs/heads/work/phantom-control-20261128'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: phantom-control-signed-candidate
+          run-id: '46260067993'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify the original APK without rebuilding or resigning
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          python3 -B tools/verify_phantom_control_release.py candidate/phantom-control.apk \
+            --build-tools "$ANDROID_HOME/build-tools/35.0.0" \
+            --expected-sha256 b3d8db749af23be661b6d9b1e82fa62b068d78c334d78fe0169ff26e39cfd5b1 \
+            --certificate-sha256 95492ab0b868d7e32547506caca265723613d61404262a7ba1670ad9615179d9 \
+            --version-code 25 --version-name 1.0.0
+      - name: Enable hosted emulator acceleration
+        run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - name: Production HTTPS enrollment and Home MONITOR
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          PC_ACCEPTANCE_ENDPOINT: ${{ vars.PC_ACCEPTANCE_ENDPOINT }}
+          PC_CONTROL_E2E_PAIR: ${{ secrets.PC_CONTROL_E2E_PAIR }}
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 -B tools/production-control-e2e.py
+      - name: Publish only sanitized acceptance results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phantom-control-production-evidence
+          path: control-production-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 7
