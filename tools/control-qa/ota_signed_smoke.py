@@ -98,13 +98,15 @@ def enter(label,value):
         adb('shell','input','keyevent','4')
 
 def ensure_settings():
-    # Successful initial pairing leaves the app on Settings. A resumed
-    # installation can restore that page or return to Home.
+    # Initial pairing is already on Settings, while system OPEN after OTA
+    # returns to Home. Settings is nested inside the actual Menu navigation.
     root = hierarchy()
-    if find_node(root, 'Оформление', actionable=False) is not None:
+    if find_node(root, 'Графит', actionable=True) is not None:
         return
+    if find_node(root, 'Меню', actionable=True) is not None:
+        tap('Меню', scroll=False)
     tap('Настройки', scroll=False)
-    locate('Оформление', actionable=False, scroll=False)
+    locate('Графит', actionable=True, scroll=False)
 
 def selected_graphite(root):
     item=find_node(root,'Графит',actionable=True)
