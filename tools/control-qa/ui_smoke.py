@@ -376,7 +376,7 @@ except Exception:
     screenshot('failure')
     try:
         # Capture only the app/emulator failure diagnostics in this synthetic lab.
-        (OUT/'failure-logcat.txt').write_bytes(adb('logcat','-d','-t','1500','AndroidRuntime:E','ActivityManager:I','*:S'))
+        (OUT/'failure-logcat.txt').write_bytes(adb('logcat','-d','-t','1500','ControlQuickActions:E','AndroidRuntime:E','ActivityManager:I','*:S'))
     except Exception:pass
     try:
         dump()
