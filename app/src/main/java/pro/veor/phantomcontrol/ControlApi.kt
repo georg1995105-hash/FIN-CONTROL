@@ -35,6 +35,7 @@ class ControlApi private constructor(origin: String, internal val token: String?
             c.readTimeout = 15000
             c.useCaches = false
             c.setRequestProperty("Accept", "application/json")
+            if (path == "/v1/actions") c.setRequestProperty("X-Phantom-Quick-Steps", "2")
             require((path == "/v1/session") == (token == null))
             if (token != null) c.setRequestProperty("Authorization", "Bearer " + token)
             if (body != null) {
@@ -146,13 +147,19 @@ class ControlApi private constructor(origin: String, internal val token: String?
     internal fun quickHistory(instance: String): List<QuickRunHistory> =
         request("/v1/actions/history", JSONObject().put("instance_id", instance)).quickHistory(instance)
 
-    internal fun quickSave(instance: String, id: String, title: String, steps: List<String>) {
+    internal fun quickSave(instance: String, id: String, title: String, steps: List<String>,
+                           previous: QuickDefinition? = null) {
         canonicalQuickId(id)
         require(title.isNotBlank() && title.length <= 80 && steps.isNotEmpty() &&
                 steps.size <= 4 && steps.distinct().size == steps.size &&
                 steps.all { it in quickStepNames })
-        val result = request("/v1/actions/save", JSONObject().put("instance_id", instance)
-            .put("id", id).put("title", title).put("steps", JSONArray(steps)))
+        val body = JSONObject().put("instance_id", instance)
+            .put("id", id).put("title", title).put("steps", JSONArray(steps))
+        if (previous != null) {
+            require(previous.id == id)
+            body.put("revision", requireNotNull(previous.revision))
+        }
+        val result = request("/v1/actions/save", body)
         require(result.getString("id") == id && result.getBoolean("saved"))
     }
 

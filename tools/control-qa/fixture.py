@@ -27,7 +27,10 @@ def advance_tasks(tasks,now,codex_allowed=True):
             if task['state']=='queued':
                 add_event(task,'running')
                 add_event(task,'dispatch_started')
-            task.update(state='succeeded',result='Тестовый ответ' if task['kind']=='chat' else 'Диагностика выполнена без изменений',updated=now)
+            result='Тестовый ответ' if task['kind']=='chat' else 'Диагностика выполнена без изменений'
+            if task['title']=='qa_unrelated':
+                result='**Формат ответа**\n```kotlin\nprintln(42)\n```'
+            task.update(state='succeeded',result=result,updated=now)
             add_event(task,'succeeded')
 
 def task_record(task):
@@ -97,11 +100,15 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.fail_catalog_after_save_once:
                     self.server.fail_catalog_after_save_once=False
                     return self.respond(503,{'error':'Synthetic catalog refresh failure'})
+                extended=self.headers.get('X-Phantom-Quick-Steps')=='2'
+                steps=[{'id':'health','title':'Состояние сервисов'},
+                       {'id':'quota','title':'Квоты ChatGPT'},
+                       {'id':'projects','title':'Проекты'}]
+                if extended:steps.append({'id':'vpn','title':'Проверка VPN'})
                 return self.respond(200, {
                     'instance_id':self.server.instance_id,
-                    'steps':[{'id':'health','title':'Состояние сервисов'},
-                             {'id':'quota','title':'Квоты ChatGPT'},
-                             {'id':'projects','title':'Проекты'}],
+                    'edit_supported':extended,
+                    'steps':steps,
                     'actions':[{'id':k,**v} for k,v in self.server.quick_actions.items()]
                 })
             if self.path=='/v1/projects':
@@ -142,19 +149,29 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError,TypeError,KeyError):return self.respond(400,{})
                 if ident!=b['id']:return self.respond(400,{})
                 if operation=='save':
-                    if set(b)!={'instance_id','id','title','steps'}:return self.respond(400,{})
+                    keys={'instance_id','id','title','steps'}
+                    if set(b) not in (keys,keys|{'revision'}):return self.respond(400,{})
                     title=b['title'];steps=b['steps']
                     if (not isinstance(title,str) or not 1<=len(title.strip())<=80
                             or not isinstance(steps,list) or not 1<=len(steps)<=4
                             or len(set(steps))!=len(steps)
-                            or any(step not in ('health','quota','projects') for step in steps)):
+                            or any(step not in ('health','quota','projects','vpn') for step in steps)):
                         return self.respond(400,{})
                     data={'title':title.strip(),'steps':steps}
                     prior=self.server.quick_actions.get(ident)
-                    if prior is not None and prior!=data:return self.respond(409,{})
+                    revision=b.get('revision')
+                    if prior is not None:
+                        current=prior['revision']
+                        matches=all(prior[key]==value for key,value in data.items())
+                        if revision==current and not matches:
+                            self.server.quick_actions[ident]={**data,'revision':current+1}
+                        elif not matches or (revision is None and current!=0) or (
+                                revision is not None and revision not in (current,current-1)):
+                            return self.respond(409,{})
                     if prior is None:
+                        if revision is not None:return self.respond(409,{})
                         if len(self.server.quick_actions)>=12:return self.respond(400,{})
-                        self.server.quick_actions[ident]=data
+                        self.server.quick_actions[ident]={**data,'revision':0}
                     self.server.quick_save_ids.append(ident)
                     if self.server.fail_save_ack_once:
                         self.server.fail_save_ack_once=False
@@ -181,7 +198,10 @@ class Handler(BaseHTTPRequestHandler):
                                   'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},
                                   'services':[{'name':'Тест платежей','state':'failed'}]},
                         'quota':{'windows':{'primary':{'usedPercent':54}}},
-                        'projects':{'projects':self.server.projects}
+                        'projects':{'projects':self.server.projects},
+                        'vpn':{'fresh':True,'state':'unknown',
+                               'counts':{'ok':0,'degraded':0,'failed':0,'unknown':1},
+                               'services':[{'name':'Тест VPN','state':'unknown'}]}
                     }[step]
                     results.append({'step':step,'state':'succeeded','data':payload})
                 self.server.quick_runs[ident]={'action_id':action_id,'state':'succeeded','report':results}

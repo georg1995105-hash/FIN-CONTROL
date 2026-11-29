@@ -110,6 +110,9 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var quickHistory by mutableStateOf<List<QuickRunHistory>>(emptyList());private set
     var quickResult by mutableStateOf<QuickRunResult?>(null);private set
     var quickSavesConfirmed by mutableIntStateOf(0);private set
+    var quickOrder by mutableStateOf<List<String>>(emptyList());private set
+    var quickIcons by mutableStateOf<Map<String,String>>(emptyMap());private set
+    private val shortcutPrefs=application.getSharedPreferences("quick-shortcuts", android.content.Context.MODE_PRIVATE)
     private val repository=ControlRepository.get(application)
     private var polling:Job?=null
     private var draftWrite:Job?=null
@@ -138,6 +141,13 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if (!v.connected || quickJournal!=instance || snap?.features?.contains("quick_actions_v1")!=true) {
             quickCatalog=null;quickHistory=emptyList();quickResult=null
             quickJournal=instance
+            val order=instance?.let{shortcutPrefs.getString("$it.order",null)}.orEmpty()
+            quickOrder=order.split(',').filter{it.isNotEmpty()}.take(12)
+            val icons=instance?.let{shortcutPrefs.getStringSet("$it.icons",emptySet())}.orEmpty()
+            quickIcons=icons.mapNotNull { item ->
+                val parts=item.split(':',limit=2)
+                parts.takeIf{it.size==2 && it[1] in quickShortcutIcons}?.let{it[0] to it[1]}
+            }.toMap()
         }
         if (!v.connected || snap?.features?.contains("ota_candidate_v1") != true) {
             updateCandidate=null
@@ -319,10 +329,11 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         catch(e:CancellationException) { throw e }
         catch(_:Exception) { error=warning }
     }
-    fun saveQuickAction(title:String,steps:List<String>) {
+    fun saveQuickAction(title:String,steps:List<String>,previous:QuickDefinition?=null) {
         if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
         runWork {
-            repository.quickSave(title,steps)
+            if(previous==null) repository.quickSave(title,steps)
+            else repository.quickEdit(previous,title,steps)
             quickSavesConfirmed++
             refreshQuickCatalogAfterMutation(
                 "Быстрое действие сохранено, но список не обновился. Нажмите «Обновить список».")
@@ -332,9 +343,32 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
         runWork {
             repository.quickDelete(id)
+            quickOrder=quickOrder-id
+            quickIcons=quickIcons-id
+            saveQuickAppearance()
             refreshQuickCatalogAfterMutation(
                 "Удаление подтверждено сервером, но список не обновился. Нажмите «Обновить список».")
         }
+    }
+    fun moveQuickActionUp(id:String) {
+        val ids=orderedQuickDefinitions(quickCatalog?.actions.orEmpty(),quickOrder).map{it.id}.toMutableList()
+        val index=ids.indexOf(id)
+        if(index<=0)return
+        java.util.Collections.swap(ids,index,index-1)
+        quickOrder=ids
+        saveQuickAppearance()
+    }
+    fun chooseQuickIcon(id:String,icon:String) {
+        if(icon !in quickShortcutIcons || quickCatalog?.actions?.none{it.id==id}!=false)return
+        quickIcons=quickIcons+(id to icon)
+        saveQuickAppearance()
+    }
+    private fun saveQuickAppearance() {
+        val instance=quickJournal?:return
+        shortcutPrefs.edit()
+            .putString("$instance.order",quickOrder.joinToString(","))
+            .putStringSet("$instance.icons",quickIcons.map{(id,icon)->"$id:$icon"}.toSet())
+            .apply()
     }
     fun runQuickAction(actionId:String) {
         if(busy||!connected||stale||quickCatalog?.actions?.none{it.id==actionId}!=false)return
@@ -740,8 +774,9 @@ private fun observationTime(value: String): String =
         color = if (outgoing) scheme.primaryContainer else scheme.surfaceContainerHigh,
         contentColor = if (outgoing) scheme.onPrimaryContainer else scheme.onSurface,
     ) {
-        Text(text,Modifier.padding(horizontal=14.dp,vertical=11.dp),
+        if (outgoing) Text(text,Modifier.padding(horizontal=14.dp,vertical=11.dp),
             style=MaterialTheme.typography.bodyLarge)
+        else ChatMarkdown(text)
     }
 }
 
@@ -999,6 +1034,10 @@ private fun observationTime(value: String): String =
                                     Text(if(isChat)"Сообщение" else "Поручение")
                                 },minLines=1,maxLines=4,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked,
                                     shape=RoundedCornerShape(18.dp))
+                                if(isChat) key(snap?.instanceId) {
+                                    ChatTextFile(!s.busy&&!s.storageDamaged&&!s.cacheLocked,
+                                        message) { s.editDraft(true,it,selectedKind,selectedModel) }
+                                }
                                 val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
                                 if(message.isNotEmpty()||message!=saved||s.draftSaving) {
                                     Text(if(s.draftSaveFailed)"Черновик не сохранён" else

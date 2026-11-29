@@ -235,6 +235,10 @@ internal class ControlRepository private constructor(private val context:Context
             save(current.copy(quickSave = current.quickSave?.takeUnless { it.id == id },
                 quickRuns = current.quickRuns - id))
         }
+    suspend fun quickEdit(previous: QuickDefinition, title: String, steps: List<String>) =
+        capabilityRequest("quick_actions_v1") { client, instance ->
+            client.quickSave(instance, previous.id, title.trim(), steps, previous)
+        }
     suspend fun quickRun(actionId: String) =
         capabilityRequest("quick_actions_v1") { client, instance ->
             canonicalQuickId(actionId)

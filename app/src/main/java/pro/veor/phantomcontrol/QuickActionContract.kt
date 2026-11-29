@@ -10,6 +10,9 @@ internal val quickStepNames = mapOf(
     "quota" to "Квоты ChatGPT",
     "projects" to "Проекты",
     "update" to "Обновление приложения",
+    "vpn" to "Проверка VPN",
+    "backups" to "Резервные копии",
+    "store" to "Сайт и магазин",
 )
 
 internal fun canonicalQuickId(value: String): String {
@@ -17,11 +20,18 @@ internal fun canonicalQuickId(value: String): String {
     return value
 }
 
-internal data class QuickDefinition(val id: String, val title: String, val steps: List<String>)
+internal data class QuickDefinition(val id: String, val title: String, val steps: List<String>, val revision: Long? = null)
+internal val quickShortcutIcons = mapOf("check" to "Проверка", "list" to "Список", "project" to "Проект")
+
+internal fun orderedQuickDefinitions(definitions: List<QuickDefinition>, order: List<String>): List<QuickDefinition> {
+    val positions = order.withIndex().associate { it.value to it.index }
+    return definitions.sortedBy { positions[it.id] ?: Int.MAX_VALUE }
+}
 internal data class QuickCatalog(
     val instanceId: String,
     val available: List<String>,
     val actions: List<QuickDefinition>,
+    val canEdit: Boolean = false,
 )
 internal data class QuickReport(val step: String, val state: String, val description: String)
 internal data class QuickRunResult(val id: String, val state: String, val replayed: Boolean, val reports: List<QuickReport>)
@@ -45,14 +55,15 @@ internal fun JSONObject.quickCatalog(expectedInstance: String): QuickCatalog {
         val entries = it.getJSONArray("steps").let { arr -> (0 until arr.length()).map(arr::getString) }
         require(entries.isNotEmpty() && entries.size <= 4 && entries.distinct().size == entries.size &&
                 entries.all { s -> s in steps })
-        QuickDefinition(id, title, entries)
+        val revision = if (it.has("revision")) it.getLong("revision").also { value -> require(value >= 0) } else null
+        QuickDefinition(id, title, entries, revision)
     }
     require(actions.size <= 12 && actions.distinctBy { it.id }.size == actions.size)
-    return QuickCatalog(expectedInstance, steps, actions)
+    return QuickCatalog(expectedInstance, steps, actions, optBoolean("edit_supported", false))
 }
 
 private fun JSONObject.summary(step: String): String = when (step) {
-    "health" -> {
+    "health", "vpn", "backups", "store" -> {
         val state = when(optString("state", "unknown")) {
             "confirmed_faults" -> "есть отказы"
             "no_fault_observed" -> "отказов не обнаружено"
@@ -62,10 +73,12 @@ private fun JSONObject.summary(step: String): String = when (step) {
         val c = optJSONObject("counts")
         val bad = c?.optInt("failed", 0) ?: 0
         val degraded = c?.optInt("degraded", 0) ?: 0
+        val unknown = c?.optInt("unknown", 0) ?: 0
         val fresh = optBoolean("fresh", false)
         val count = optJSONArray("services")?.length() ?: 0
-        (if (fresh) "Наблюдение актуально" else "Наблюдение устарело") +
+        val summary = (if (fresh) "Наблюдение актуально" else "Наблюдение устарело") +
             ". Сервисов: $count; ошибок: $bad; нестабильных: $degraded. Статус: $state."
+        if (step == "health") summary else "$summary Без подтверждения: $unknown."
     }
     "quota" -> {
         val windows = optJSONObject("windows")

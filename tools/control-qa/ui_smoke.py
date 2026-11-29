@@ -308,6 +308,17 @@ try:
     with server.lock:
         saved_run_id, saved_run = next(iter(server.quick_runs.items()))
         saved_run = dict(saved_run)
+        saved_action_id = next(iter(server.quick_actions))
+    node_scrolling('Изменить',reverse=True,enabled=True)
+    tap('Изменить')
+    node('Изменить действие')
+    tap('Проверка VPN')
+    tap('Сохранить')
+    node_scrolling('Состояние сервисов · Проверка VPN',reverse=True)
+    with server.lock:
+        assert server.quick_actions[saved_action_id]['steps']==['health','vpn']
+        assert server.quick_actions[saved_action_id]['revision']==1
+        assert server.quick_runs=={saved_run_id:saved_run}
     node_scrolling('Удалить',reverse=True,enabled=True)
     tap('Удалить')
     node('Удалить действие?')
@@ -447,6 +458,9 @@ try:
         independent=next(t for t in server.tasks.values() if t['title']=='qa_unrelated')
         assert independent['parent_id'] is None and independent['model']=='codex:fixture-01/ultra'
     screenshot('04-chat-continuation')
+    node_scrolling('Формат ответа')
+    node_scrolling('Копировать',enabled=True)
+    screenshot('21-chat-markdown')
     tap('Задачи')
     enter('Поручение','qa_cancel');tap('Запустить')
     # Scroll to the queued card when it is below the composer.
@@ -537,7 +551,7 @@ try:
         assert {t['title'] for t in chats if not t['title'].startswith('history_')}=={
             'qa_quota_wait','qa_chat_one','qa_follow_up','qa_alternate','qa_unrelated'}
         assert all(t['state'] in ('succeeded','cancelled') for t in chats)
-    tap('Далее');node('history_37',45);node('Записей на странице: 10')
+    tap('Далее');node('history_35',45);node('Записей на странице: 10')
     screenshot('09-server-history')
     tap('Закрыть')
     with server.lock:server.online=False
@@ -546,7 +560,8 @@ try:
     for _ in range(5):
         try:node('Вся история',5,enabled=True);break
         except AssertionError:swipe_up()
-    tap('Вся история');node('Сохранённая страница — нет связи с сервером.');node('history_37')
+    tap('Вся история');node('Сохранённая страница — нет связи с сервером.')
+    node('history_35');node('Записей на странице: 10')
     screenshot('10-offline-history')
     tap('Закрыть')
     with server.lock:server.online=True

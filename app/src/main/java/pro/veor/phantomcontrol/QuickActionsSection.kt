@@ -6,6 +6,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,7 +26,10 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var title by rememberSaveable { mutableStateOf("") }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var originalRevision by rememberSaveable { mutableStateOf<Long?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var iconId by rememberSaveable { mutableStateOf<String?>(null) }
     var saveAttempted by rememberSaveable { mutableStateOf(false) }
     var seenConfirmedSaves by remember { mutableIntStateOf(state.quickSavesConfirmed) }
     LaunchedEffect(state.quickSavesConfirmed) {
@@ -38,7 +45,9 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick={creating=true;saveAttempted=false},
+                Button(onClick={
+                    editingId=null;originalRevision=null;title="";selected=arrayListOf();creating=true;saveAttempted=false
+                },
                     enabled=enabled && catalog!=null && catalog.actions.size<12 &&
                         catalog.available.isNotEmpty()) { Text("Создать") }
                 TextButton(onClick=state::loadQuickActions, enabled=enabled) { Text("Обновить список") }
@@ -46,14 +55,31 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
             if (catalog==null) Text(if(state.busy) "Загрузка…" else "Действия пока не загружены.")
             else if (catalog.actions.isEmpty()) Text("Сохранённых действий пока нет.")
         }
-        catalog?.actions.orEmpty().forEach { action ->
+        val actions=orderedQuickDefinitions(catalog?.actions.orEmpty(),state.quickOrder)
+        actions.forEachIndexed { index, action ->
             ControlCard(action.title) {
                 Text(action.steps.joinToString(" · ") { quickStepNames.getValue(it) },
                     style=MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
                     verticalAlignment=Alignment.CenterVertically) {
                     Button(onClick={state.runQuickAction(action.id)},enabled=enabled) { Text("Выполнить") }
+                    if (catalog?.canEdit == true && action.revision != null) TextButton(onClick={
+                        editingId=action.id;title=action.title;originalRevision=action.revision
+                        selected=ArrayList(action.steps)
+                        creating=true;saveAttempted=false
+                    },enabled=enabled) { Text("Изменить") }
                     TextButton(onClick={deleteId=action.id},enabled=enabled) { Text("Удалить") }
+                }
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick={iconId=action.id},enabled=enabled) {
+                        Icon(shortcutIcon(state.quickIcons[action.id]),contentDescription=null,
+                            modifier=Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Значок")
+                    }
+                    if(index>0) TextButton(onClick={state.moveQuickActionUp(action.id)},enabled=enabled) {
+                        Text("Выше на главной")
+                    }
                 }
             }
         }
@@ -88,7 +114,7 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
     if(creating && catalog!=null) {
         AlertDialog(
             onDismissRequest={creating=false},
-            title={Text("Новое быстрое действие")},
+            title={Text(if(editingId==null) "Новое быстрое действие" else "Изменить действие")},
             text={
                 Column(Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -107,6 +133,19 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
                             Text(quickStepNames[step]?:step)
                         }
                     }
+                    if (selected.size > 1) {
+                        Text("Порядок проверок",style=MaterialTheme.typography.titleSmall)
+                        selected.forEachIndexed { index, step ->
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                Text(quickStepNames.getValue(step),Modifier.weight(1f))
+                                TextButton(onClick={
+                                    selected=ArrayList(selected).apply {
+                                        java.util.Collections.swap(this,index,index-1)
+                                    }
+                                },enabled=index>0) { Text("Выше") }
+                            }
+                        }
+                    }
                     Text("Только чтение. Максимум четыре проверки.",
                         style=MaterialTheme.typography.bodySmall)
                     if (saveAttempted && !state.busy && state.error!=null)
@@ -117,8 +156,10 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
             confirmButton={
                 TextButton(onClick={
                     saveAttempted=true
-                    state.saveQuickAction(title, catalog.available.filter{it in selected})
-                },enabled=enabled && title.isNotBlank() && selected.isNotEmpty()) {
+                    val previous=editingId?.let{QuickDefinition(it,title,selected,originalRevision)}
+                    state.saveQuickAction(title, selected.toList(), previous)
+                },enabled=enabled && title.isNotBlank() && selected.isNotEmpty() &&
+                    selected.all{it in catalog.available}) {
                     Text("Сохранить")
                 }
             },
@@ -134,8 +175,26 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
                 enabled=enabled){Text("Удалить")}},
             dismissButton={TextButton(onClick={deleteId=null}){Text("Отмена")}})
     }
+    iconId?.let { id ->
+        AlertDialog(onDismissRequest={iconId=null},title={Text("Значок действия")},
+            text={Column {
+                quickShortcutIcons.forEach { (icon,label) ->
+                    TextButton(onClick={state.chooseQuickIcon(id,icon);iconId=null},enabled=enabled) {
+                        Icon(shortcutIcon(icon),contentDescription=null,modifier=Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(label)
+                    }
+                }
+            }},
+            confirmButton={TextButton(onClick={iconId=null}){Text("Закрыть")}})
+    }
 }
 
+private fun shortcutIcon(key:String?)=when(key) {
+    "project"->Icons.Filled.Build
+    "list"->Icons.Filled.List
+    else->Icons.Filled.Check
+}
 
 /** Home shortcuts execute saved, server-advertised read-only actions, not navigation placeholders. */
 @Composable
@@ -144,7 +203,7 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
     val enabled = state.connected && !state.stale && !state.busy &&
         !state.storageDamaged && !state.cacheLocked
     ControlCard("Мои действия", "Готовые проверки без расходования квот ИИ") {
-        val actions = catalog?.actions.orEmpty()
+        val actions = orderedQuickDefinitions(catalog?.actions.orEmpty(),state.quickOrder)
         if (actions.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -160,6 +219,9 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier.widthIn(min = 132.dp, max = 224.dp)
                             ) {
+                                Icon(shortcutIcon(state.quickIcons[action.id]),contentDescription=null,
+                                    modifier=Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(action.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
