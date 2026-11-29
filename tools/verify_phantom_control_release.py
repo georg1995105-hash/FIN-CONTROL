@@ -10,6 +10,7 @@ import subprocess
 
 PACKAGE = 'pro.veor.phantomcontrol'
 FIN_CONTROL_CERTIFICATE = '650413702d47bffa382494b86a8ecc500f3f9d47602d3454cba951210b3c1f75'
+PHANTOM_VPN_CERTIFICATE = '86bc0b32349dec451d94ed402a1addc1ad3ec6084439cb8dc05aee88e5d8a4ca'
 
 
 def apk_tool(build_tools, tool, *arguments):
@@ -21,7 +22,7 @@ def apk_tool(build_tools, tool, *arguments):
 
 
 def verify(apk, build_tools, expected_sha256, certificate_sha256, version_code, version_name):
-    if certificate_sha256 == FIN_CONTROL_CERTIFICATE:
+    if certificate_sha256 in (FIN_CONTROL_CERTIFICATE, PHANTOM_VPN_CERTIFICATE):
         raise ValueError('PHANTOM CONTROL requires a separate signing certificate')
     with apk.open('rb') as source:
         digest = hashlib.file_digest(source, 'sha256').hexdigest()

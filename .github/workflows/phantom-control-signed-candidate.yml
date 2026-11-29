@@ -1,0 +1,107 @@
+name: PHANTOM CONTROL signed candidate
+on:
+  push:
+    branches: [work/phantom-control-20261128]
+    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'georg1995105-hash/FIN-CONTROL' && github.ref == 'refs/heads/work/phantom-control-20261128'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0"'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - run: gradle --no-daemon --console=plain :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phantom-control-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    needs: build
+    environment: phantom-control-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: phantom-control-unsigned
+          path: unsigned
+      - name: Sign and verify the exact candidate
+        env:
+          PC_RELEASE_KEYSTORE_B64: ${{ secrets.PC_RELEASE_KEYSTORE_B64 }}
+          PC_RELEASE_STORE_PASSWORD: ${{ secrets.PC_RELEASE_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$PC_RELEASE_KEYSTORE_B64" && test -n "$PC_RELEASE_STORE_PASSWORD"
+          umask 077
+          stage="$(mktemp -d "$RUNNER_TEMP/phantom-control-sign.XXXXXX")"
+          trap 'rm -f "$stage/key.p12" "$stage/aligned.apk"; rmdir "$stage"' EXIT
+          printf '%s' "$PC_RELEASE_KEYSTORE_B64" | base64 -d > "$stage/key.p12"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          "$bt/zipalign" -P 16 -f 4 unsigned/app-release-unsigned.apk "$stage/aligned.apk"
+          mkdir candidate
+          apk=candidate/phantom-control.apk
+          "$bt/apksigner" sign --ks "$stage/key.p12" --ks-type PKCS12 --ks-key-alias phantom-control +            --ks-pass env:PC_RELEASE_STORE_PASSWORD --key-pass env:PC_RELEASE_STORE_PASSWORD +            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true +            --v4-signing-enabled false --out "$apk" "$stage/aligned.apk"
+          unset PC_RELEASE_KEYSTORE_B64 PC_RELEASE_STORE_PASSWORD
+          version_code="$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' app/build.gradle.kts)"
+          version_name="$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' app/build.gradle.kts)"
+          digest="$(sha256sum "$apk" | cut -d ' ' -f1)"
+          python3 -B tools/verify_phantom_control_release.py "$apk" --build-tools "$bt" +            --expected-sha256 "$digest" --certificate-sha256 "$(cat docs/phantom-control-signing.sha256)" +            --version-code "$version_code" --version-name "$version_name" > candidate/verification.json
+          printf '%s\n' "$GITHUB_SHA" > candidate/source-sha.txt
+          cat candidate/verification.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phantom-control-signed-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
+  device:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PC_ACCEPTANCE_ENDPOINT: ${{ vars.PC_ACCEPTANCE_ENDPOINT }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: phantom-control-signed-candidate
+          path: candidate
+      - name: Enable Android emulator acceleration
+        run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - name: Verify signed app against the real HTTPS enrollment endpoint
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 -B tools/verify_phantom_control_device.py candidate
