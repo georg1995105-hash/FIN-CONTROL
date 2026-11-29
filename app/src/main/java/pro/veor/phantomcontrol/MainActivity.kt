@@ -434,11 +434,26 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     val hasActions=s.snapshot?.features?.contains("quick_actions_v1")==true
     val railPages=listOf(0,1,2,3,4)+ (if(hasProjects)listOf(5)else emptyList())+
         (if(hasActions)listOf(7)else emptyList())
+    // Automatically load each section once per journal/visit. A failed
+    // request must not trigger an unbounded retry loop as busy toggles.
+    var projectAutoLoad by remember { mutableStateOf<String?>(null) }
+    var quickAutoLoad by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(page,hasProjects,hasActions,s.connected,s.stale,s.busy) {
-        if (page==5 && hasProjects && s.projects.isEmpty() && !s.busy) s.loadProjects()
-        if (page==7 && hasActions && s.quickCatalog==null && !s.busy) s.loadQuickActions()
-        if (page==5 && !hasProjects && !s.busy) page=6
-        if (page==7 && !hasActions && !s.busy) page=6
+        val journal=s.snapshot?.instanceId
+        if(page!=5 || !hasProjects || !s.connected || s.stale) projectAutoLoad=null
+        if(page!=7 || !hasActions || !s.connected || s.stale) quickAutoLoad=null
+        if(!s.busy && s.connected && !s.stale && journal!=null) {
+            if(page==5 && hasProjects && s.projects.isEmpty() && projectAutoLoad!=journal) {
+                projectAutoLoad=journal
+                s.loadProjects()
+            }
+            if(page==7 && hasActions && s.quickCatalog==null && quickAutoLoad!=journal) {
+                quickAutoLoad=journal
+                s.loadQuickActions()
+            }
+        }
+        if(page==5 && !hasProjects && !s.busy) page=6
+        if(page==7 && !hasActions && !s.busy) page=6
     }
     val historyKind=s.historyKind
     if(historyKind!=null){
