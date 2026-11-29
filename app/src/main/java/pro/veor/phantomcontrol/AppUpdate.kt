@@ -48,3 +48,33 @@ internal fun verifyUpdateArchive(context: Context, update: AppUpdate, apk: File)
     require(info.certificateHash() == update.certificateHash)
     require(checkNotNull(info.applicationInfo).flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0)
 }
+
+/** Resume a downloaded candidate after Android's unknown-sources permission screen.
+ * Do not depend on the network/session: the downloaded bytes, installed signer and
+ * increasing version are checked again before invoking the platform installer.
+ */
+internal fun verifiedStagedUpdate(context: Context, name: String): File {
+    require(name.endsWith(".apk") && hashPattern.matches(name.removeSuffix(".apk"))) {
+        "Неверное имя файла обновления."
+    }
+    val apk = File(File(context.cacheDir, "updates"), name)
+    require(apk.isFile && apk.length() in 1L..MAX_APK_BYTES) { "Файл обновления недоступен." }
+    val digest = MessageDigest.getInstance("SHA-256")
+    apk.inputStream().use { input ->
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    val expectedHash = name.removeSuffix(".apk")
+    require(digest.digest().asHex() == expectedHash) { "Проверка целостности обновления не пройдена." }
+    @Suppress("DEPRECATION")
+    val info = checkNotNull(context.packageManager.getPackageArchiveInfo(
+        apk.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)) { "APK не распознан." }
+    val update = AppUpdate(info.longVersionCode, checkNotNull(info.versionName), apk.length(),
+        expectedHash, checkNotNull(info.certificateHash()) { "Нет подписи APK." })
+    verifyUpdateArchive(context, update, apk)
+    return apk
+}
