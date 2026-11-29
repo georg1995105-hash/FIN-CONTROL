@@ -215,6 +215,16 @@ internal class ControlRepository private constructor(private val context:Context
         capabilityRequest("project_memory_v1") { client, instance -> client.projectHistory(instance, project, before) }
     suspend fun recordDecision(id: String, draft: DecisionDraft) =
         capabilityRequest("project_memory_v1") { client, instance -> client.recordDecision(instance, id, draft) }
+    suspend fun quickCatalog() =
+        capabilityRequest("quick_actions_v1") { client, instance -> client.quickCatalog(instance) }
+    suspend fun quickHistory() =
+        capabilityRequest("quick_actions_v1") { client, instance -> client.quickHistory(instance) }
+    suspend fun quickSave(id: String, title: String, steps: List<String>) =
+        capabilityRequest("quick_actions_v1") { client, instance -> client.quickSave(instance, id, title, steps) }
+    suspend fun quickDelete(id: String) =
+        capabilityRequest("quick_actions_v1") { client, instance -> client.quickDelete(instance, id) }
+    suspend fun quickRun(id: String, actionId: String) =
+        capabilityRequest("quick_actions_v1") { client, instance -> client.quickRun(instance, id, actionId) }
     suspend fun checkUpdate(): AppUpdate? = capabilityRequest("ota_candidate_v1") { client, _ ->
         val update = try { client.availableUpdate() } catch (error: ApiHttpException) {
             if (error.status == 404) return@capabilityRequest null
