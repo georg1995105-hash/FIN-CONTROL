@@ -128,6 +128,13 @@ class ControlApi private constructor(origin: String, internal val token: String?
         require(request("/v1/tasks/"+action,taskControlBody(id,instanceId)).getString("state")==(if(action=="pause")"paused" else "queued"))
     }
     internal fun projects(instance: String) = request("/v1/projects").readProjects(instance)
+    internal fun developmentCatalog(instance: String) =
+        request("/v1/projects/development").readDevelopmentCatalog(instance)
+    internal fun developmentJobs(instance: String) =
+        request("/v1/projects/development/jobs").readDevelopmentJobs(instance)
+    internal fun submitDevelopment(instance: String, draft: DevelopmentRequest): DevelopmentReceipt =
+        request("/v1/projects/development/jobs", draft.jsonBody(instance))
+            .readDevelopmentReceipt(draft.id)
 
     internal fun projectHistory(instance: String, project: String, before: Long?) =
         request("/v1/projects/history", JSONObject().put("instance_id", instance)

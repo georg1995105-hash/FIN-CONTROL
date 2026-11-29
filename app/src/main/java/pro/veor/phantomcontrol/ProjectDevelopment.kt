@@ -1,0 +1,70 @@
+package pro.veor.phantomcontrol
+
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class DevelopmentProject(val id: String, val base: String?, val paths: List<String>)
+internal data class DevelopmentCatalog(val projects: List<DevelopmentProject>)
+internal data class DevelopmentJob(val id: String, val state: String, val commit: String?)
+internal data class DevelopmentRequest(val id: String, val project: String, val base: String,
+    val profile: String, val prompt: String, val paths: List<String>)
+internal data class DevelopmentReceipt(val id: String, val state: String, val commit: String?)
+
+private val devProjectId = Regex("[a-z][a-z0-9-]{0,39}")
+private val devSha = Regex("[0-9a-f]{40}")
+private val devProfile = Regex("codex:[a-zA-Z0-9_.-]+/[a-zA-Z0-9_-]+")
+private val devAllowedStates = setOf("queued", "running", "prepared", "failed", "needs_review")
+
+internal fun JSONObject.readDevelopmentCatalog(instance: String): DevelopmentCatalog {
+    require(getString("instance_id") == instance)
+    val rows = getJSONArray("projects")
+    require(rows.length() in 1..12)
+    return DevelopmentCatalog(List(rows.length()) { i ->
+        val item = rows.getJSONObject(i)
+        val id = item.getString("id")
+        val base = if (item.isNull("base")) null else item.getString("base")
+        val files = item.getJSONArray("paths")
+        require(devProjectId.matches(id) && (base == null || devSha.matches(base)) &&
+            files.length() in 1..30)
+        DevelopmentProject(id, base, List(files.length()) { n ->
+            files.getString(n).also { require(it.length in 1..280 && ".." !in it && !it.startsWith('/')) }
+        })
+    }.also { require(it.distinctBy(DevelopmentProject::id).size == it.size) })
+}
+
+internal fun JSONObject.readDevelopmentJobs(instance: String): List<DevelopmentJob> {
+    require(getString("instance_id") == instance)
+    val rows = getJSONArray("jobs")
+    require(rows.length() <= 30)
+    return List(rows.length()) { i ->
+        val obj = rows.getJSONObject(i)
+        val id = obj.getString("id")
+        val state = obj.getString("state")
+        val commit = if (obj.isNull("commit")) null else obj.getString("commit")
+        require(UUID.fromString(id).toString() == id && state in devAllowedStates &&
+            (commit == null || devSha.matches(commit)))
+        DevelopmentJob(id, state, commit)
+    }.also { require(it.distinctBy(DevelopmentJob::id).size == it.size) }
+}
+
+internal fun DevelopmentRequest.validate() {
+    require(UUID.fromString(id).toString() == id && devProjectId.matches(project) &&
+        devSha.matches(base) && devProfile.matches(profile) && prompt.isNotBlank() &&
+        prompt.length <= 900 && paths.size in 1..6 && paths.distinct().size == paths.size)
+}
+
+internal fun JSONObject.readDevelopmentReceipt(id: String): DevelopmentReceipt {
+    require(getString("id") == id)
+    val state = getString("state")
+    val commit = if (isNull("commit")) null else getString("commit")
+    require(state in devAllowedStates && (commit == null || devSha.matches(commit)))
+    return DevelopmentReceipt(id, state, commit)
+}
+
+internal fun DevelopmentRequest.jsonBody(instance: String): JSONObject {
+    validate()
+    return JSONObject().put("request_id", id).put("instance_id", instance)
+        .put("project_id", project).put("base", base).put("profile", profile)
+        .put("request", prompt).put("paths", JSONArray(paths))
+}

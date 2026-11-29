@@ -215,6 +215,12 @@ internal class ControlRepository private constructor(private val context:Context
         capabilityRequest("project_memory_v1") { client, instance -> client.projectHistory(instance, project, before) }
     suspend fun recordDecision(id: String, draft: DecisionDraft) =
         capabilityRequest("project_memory_v1") { client, instance -> client.recordDecision(instance, id, draft) }
+    suspend fun developmentCatalog() = capabilityRequest("project_development_v1") { client, instance ->
+        client.developmentCatalog(instance) }
+    suspend fun developmentJobs() = capabilityRequest("project_development_v1") { client, instance ->
+        client.developmentJobs(instance) }
+    suspend fun submitDevelopment(request: DevelopmentRequest) = capabilityRequest("project_development_v1") { client, instance ->
+        client.submitDevelopment(instance, request) }
     suspend fun quickCatalog() =
         capabilityRequest("quick_actions_v1") { client, instance -> client.quickCatalog(instance) }
     suspend fun quickHistory() =
