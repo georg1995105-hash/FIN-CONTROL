@@ -416,7 +416,8 @@ try:
     node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     node_scrolling('Можно выбрать другого подключённого исполнителя.')
     node_scrolling('Выбрать модель',reverse=True,enabled=True);tap('Выбрать модель')
-    node_scrolling('gpt-fixture',enabled=True);tap('gpt-fixture');tap('gpt-fixture/high')
+    # Independent provider must be directly visible, not hidden below Codex profiles.
+    node('gpt-fixture',enabled=True);tap('gpt-fixture');tap('gpt-fixture/high')
     node_scrolling('Отдельный API: возможна отдельная оплата.')
     node_scrolling('Сообщение',enabled=True);enter('Сообщение','qa_alternate')
     node_scrolling('Отправить',enabled=True);tap('Отправить')

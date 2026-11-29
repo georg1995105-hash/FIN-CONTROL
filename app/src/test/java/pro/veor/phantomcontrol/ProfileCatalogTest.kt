@@ -33,6 +33,13 @@ class ProfileCatalogTest {
         assertFalse(codexQuotaDeferred("local-readonly",blocked,false,now))
         assertFalse(codexQuotaDeferred(null,blocked,false,now))
     }
+    @Test fun independentProfilesFirstOnlyWhileDeferred(){
+        val ids=listOf("codex:fixture/low","codex:fixture/high","gpt-fixture/high","codex:other/low")
+        assertEquals(ids,quotaAwareProfiles(ids,false))
+        assertEquals(listOf(ids[2],ids[0],ids[1],ids[3]),quotaAwareProfiles(ids,true))
+        assertEquals(ids.take(2),quotaAwareProfiles(ids.take(2),true))
+        assertEquals(emptyList<String>(),quotaAwareProfiles(emptyList(),true))
+    }
     @Test fun opaqueAndDuplicateProfilesRemainExact(){
         val ids=listOf("local-readonly","opaque/model/custom","opaque/model/custom","opaque/model/future")
         assertEquals(ids.distinct(),profileGroups(ids).values.flatten())

@@ -906,12 +906,13 @@ private fun observationTime(value: String): String =
                                 }
                                 if(!isChat && selected?.models?.size!=1)
                                     Text("Модель",style=MaterialTheme.typography.titleSmall)
-                                ProfilePicker(selected?.models.orEmpty(),selectedModel,
+                                val sharedQuotaDeferred=isChat&&snap?.features?.contains("codex_usage_v1")==true&&
+                                    codexQuotaDeferred("codex:",snap?.codexUsage,s.stale,System.currentTimeMillis()/1000)
+                                ProfilePicker(quotaAwareProfiles(selected?.models.orEmpty(),sharedQuotaDeferred),selectedModel,
                                     !s.busy&&!s.storageDamaged&&!s.cacheLocked) {
                                     s.chooseExecutor(selectedKind,it)
                                 }
-                                val quotaDeferred=isChat&&snap?.features?.contains("codex_usage_v1")==true&&
-                                    codexQuotaDeferred(selectedModel,snap?.codexUsage,s.stale,System.currentTimeMillis()/1000)
+                                val quotaDeferred=sharedQuotaDeferred&&selectedModel?.startsWith("codex:")==true
                                 if(quotaDeferred) {
                                     val usage=snap?.codexUsage
                                     val denied=!s.stale&&usage?.isFresh(System.currentTimeMillis()/1000)==true&&

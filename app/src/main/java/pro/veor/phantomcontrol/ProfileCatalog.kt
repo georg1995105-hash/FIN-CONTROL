@@ -9,3 +9,7 @@ internal fun profileGroups(profiles:List<String>):Map<String,List<String>> =
 internal fun codexQuotaDeferred(profile:String?,usage:CodexUsage?,offline:Boolean,now:Long):Boolean =
     profile?.startsWith("codex:")==true &&
         (offline || usage==null || !usage.isFresh(now) || usage.ordinaryUsageAllowed!=true)
+
+/** Prioritize independent advertised profiles during a Codex quota pause; never select one implicitly. */
+internal fun quotaAwareProfiles(profiles:List<String>,deferred:Boolean):List<String> =
+    if(deferred) profiles.filterNot{it.startsWith("codex:")} + profiles.filter{it.startsWith("codex:")} else profiles
