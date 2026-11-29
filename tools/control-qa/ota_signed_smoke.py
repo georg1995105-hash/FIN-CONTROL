@@ -133,7 +133,7 @@ def main(cert,key,older,current,manifest):
         # Android unknown-sources screen, not an already-granted app-op.
         adb('shell','appops','set',PKG,'REQUEST_INSTALL_PACKAGES','ignore')
         adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
-        locate('Подключите персональный сервер управления.',actionable=False,scroll=False)
+        locate('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.',actionable=False,scroll=False)
         tap('Подключение',scroll=False)
         enter('HTTPS-адрес','https://10.0.2.2:38443/phantom-control/')
         enter('Одноразовый код',service.issue())
