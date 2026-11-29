@@ -73,7 +73,7 @@ def section(label):
              'Проекты':'Проекты',
              'Быстрые действия':'Быстрые действия'}[label])
     else:
-        tap('Инфраструктура' if label=='Автопилот' else label)
+        tap({'Автопилот':'Сервисы', 'Быстрые действия':'Действия'}.get(label,label))
 
 def node_scrolling(text, max_swipes=5):
     for attempt in range(max_swipes+1):
@@ -256,8 +256,11 @@ try:
     tap('Задачи');node('qa_readonly');node('Черновик сохранён')
     with server.lock:assert not server.tasks
     tap('Запустить')
-    node('qa_readonly');node('Завершено',45)
-    node('Диагностика выполнена без изменений')
+    node_scrolling('qa_readonly');node_scrolling('Завершено')
+    node_scrolling('Диагностика выполнена без изменений')
+    with server.lock:
+        completed=[t for t in server.tasks.values() if t['title']=='qa_readonly']
+        assert len(completed)==1 and completed[0]['state']=='succeeded'
     screenshot('02-task-result')
     tap_task_events();node('Этапы выполнения')
     node('Вызов исполнителя начат')
@@ -408,7 +411,7 @@ try:
     section('Настройки');node('Одноразовый код')
     screenshot('03-revoked')
     adb('shell','am','force-stop',PKG);start()
-    node('Подключите персональный сервер управления.')
+    node('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.')
     (OUT/'result.txt').write_text('PASS: actual Android UI; phone/tablet navigation, authenticated quick actions, invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
     print((OUT/'result.txt').read_text())
 except Exception:
