@@ -1,0 +1,43 @@
+name: PHANTOM CONTROL isolated development candidate
+on:
+  push:
+    branches:
+      - "phantom-control/dev-*"
+    paths:
+      - "app/**"
+      - ".github/workflows/phantom-control-development-review.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phantom-control-dev-verify-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'georg1995105-hash/FIN-CONTROL'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Required Android build tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0"'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build, test and lint exact isolated candidate
+        run: gradle --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+      - name: Verify Android package identity and candidate SHA
+        run: |
+          set -euo pipefail
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          "$aapt" dump badging "$apk" | grep "package: name='pro.veor.phantomcontrol'"
+          printf 'CANDIDATE_COMMIT=%s\n' "$GITHUB_SHA"
+          sha256sum "$apk"
