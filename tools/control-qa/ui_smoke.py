@@ -1,6 +1,7 @@
 """Drive actual Compose screens on Android. All data and CA are synthetic."""
 import pathlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -18,6 +19,26 @@ OUT.mkdir(exist_ok=True)
 def adb(*args,timeout=25):
     p=subprocess.run(['adb',*args],capture_output=True,timeout=timeout,check=True)
     return p.stdout
+
+def screen_metrics():
+    # Physical Android emulator metrics; no static phone-coordinate assumptions.
+    sizes=re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())
+    densities=re.findall(r'(\d+)',adb('shell','wm','density').decode())
+    assert sizes and densities, 'Cannot establish Android screen metrics'
+    width,height=map(int,sizes[-1])
+    density=int(densities[-1])
+    assert width>0 and height>0 and density>0
+    return width,height,density
+
+def swipe_up():
+    width,height,_=screen_metrics()
+    x=int(width*.6)
+    adb('shell','input','swipe',str(x),str(int(height*.78)),str(x),str(int(height*.3)),'400')
+
+def swipe_down():
+    width,height,_=screen_metrics()
+    x=int(width*.6)
+    adb('shell','input','swipe',str(x),str(int(height*.3)),str(x),str(int(height*.65)),'300')
 
 def dump():
     adb('shell','uiautomator','dump','/sdcard/control-qa.xml',timeout=20)
@@ -49,7 +70,7 @@ def tap_task_events():
             return
         except AssertionError:
             if attempt==4:raise
-            adb('shell','input','swipe','500','1500','500','650','400')
+            swipe_up()
             time.sleep(.4)
 
 def wait_editor(value=None,limit=15):
@@ -125,6 +146,15 @@ try:
     adb('shell','settings','put','secure','show_ime_with_hard_keyboard','0')
     adb('shell','input','keyevent','82')
     start()
+    width,height,density=screen_metrics()
+    width_dp=min(width,height)*160/density
+    form_factor=os.environ.get('CONTROL_QA_FORM_FACTOR','phone')
+    assert form_factor in ('phone','tablet'), 'Unsupported QA form factor'
+    assert (width_dp>=700)==(form_factor=='tablet'), (
+        f'Wrong emulator display: {form_factor}, {width}x{height}, dpi={density}, minDp={width_dp:.1f}')
+    (OUT/'screen-metrics.txt').write_text(
+        f'{form_factor}: {width}x{height}, dpi={density}, minDp={width_dp:.1f}\n')
+    screenshot('00-'+form_factor)
     node('Подключите персональный сервер управления.')
     tap('Подключение')
     enter('HTTPS-адрес','https://10.0.2.2:38443/phantom-control/')
@@ -226,10 +256,10 @@ try:
     for _ in range(4):
         try:node('Отменить',4);break
         except AssertionError:
-            adb('shell','input','swipe','500','1500','500','650','400')
+            swipe_up()
     for _ in range(3):
         try:node('Приостановить',4);break
-        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+        except AssertionError:swipe_up()
     tap('Приостановить');node('Приостановлено')
     with server.lock:
         assert next(t for t in server.tasks.values() if t['title']=='qa_cancel')['state']=='paused'
@@ -240,11 +270,11 @@ try:
     # State text can move above the viewport as buttons appear/disappear.
     for _ in range(3):
         try:node('В очереди',4);break
-        except AssertionError:adb('shell','input','swipe','500','650','500','1050','300')
+        except AssertionError:swipe_down()
     else:raise AssertionError('Resumed state label not visible')
     for _ in range(3):
         try:node('Отменить',4,enabled=True);break
-        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+        except AssertionError:swipe_up()
     tap('Отменить');node('Отменено')
     with server.lock:
         assert next(t for t in server.tasks.values() if t['title']=='qa_cancel')['state']=='cancelled'
@@ -273,7 +303,7 @@ try:
     # A recovered task must appear in real UI, even if the viewport is short.
     for _ in range(5):
         try:node('qa_offline',5);break
-        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+        except AssertionError:swipe_up()
     else:raise AssertionError('Recovered task missing from visible history')
     # The local pending record alone does not establish a successful round trip.
     recovered=wait_task('qa_offline')
@@ -289,7 +319,7 @@ try:
     tap('Чат')
     for _ in range(5):
         try:node('Вся история',5,enabled=True);break
-        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+        except AssertionError:swipe_up()
     tap('Вся история');node('Серверная история');node('Записей на странице: 40',45)
     tap('Далее');node('history_37',45);node('Записей на странице: 8')
     screenshot('09-server-history')
@@ -299,7 +329,7 @@ try:
     tap('Чат')
     for _ in range(5):
         try:node('Вся история',5,enabled=True);break
-        except AssertionError:adb('shell','input','swipe','500','1500','500','650','400')
+        except AssertionError:swipe_up()
     tap('Вся история');node('Сохранённая страница — нет связи с сервером.');node('history_37')
     screenshot('10-offline-history')
     tap('Закрыть')
