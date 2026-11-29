@@ -251,7 +251,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             applyLocal(repository.state.value)
             if(!busy&&wasStale&&!stale&&error==oldError)error=null
             if(selectedProject != null && snapshot?.features?.contains("project_development_v1")==true &&
-                developmentJobs.any{it.state=="queued"||it.state=="running"}) {
+                developmentJobs.any { it.needsProgressPolling() }) {
                 try{developmentJobs=repository.developmentJobs()}
                 catch(e:CancellationException){throw e}
                 catch(_:Exception){/* keep last valid job list until explicit refresh */}
