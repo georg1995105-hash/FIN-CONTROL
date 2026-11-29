@@ -8,8 +8,17 @@ permissions:
   contents: read
 jobs:
   device:
+    name: Android 15 ${{ matrix.form_factor }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - form_factor: phone
+            profile: pixel_6
+          - form_factor: tablet
+            profile: pixel_c
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -59,15 +68,15 @@ jobs:
           api-level: 35
           target: default
           arch: x86_64
-          profile: pixel_6
+          profile: ${{ matrix.profile }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: python3 tools/control-qa/ui_smoke.py "$RUNNER_TEMP/control-qa/leaf.pem" "$RUNNER_TEMP/control-qa/leaf.key" app/build/outputs/apk/debug/app-debug.apk
+          script: CONTROL_QA_FORM_FACTOR=${{ matrix.form_factor }} python3 tools/control-qa/ui_smoke.py "$RUNNER_TEMP/control-qa/leaf.pem" "$RUNNER_TEMP/control-qa/leaf.key" app/build/outputs/apk/debug/app-debug.apk
       - name: Evidence only (never lab APK or certificate keys)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: phantom-control-device-evidence
+          name: phantom-control-${{ matrix.form_factor }}-evidence
           path: control-qa-evidence/
           if-no-files-found: warn
           retention-days: 7
