@@ -424,9 +424,9 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     val hasActions=s.snapshot?.features?.contains("quick_actions_v1")==true
     val railPages=listOf(0,1,2,3,4)+ (if(hasProjects)listOf(5)else emptyList())+
         (if(hasActions)listOf(7)else emptyList())
-    LaunchedEffect(page,hasProjects,hasActions,s.connected,s.stale) {
-        if (page==5 && hasProjects && s.projects.isEmpty()) s.loadProjects()
-        if (page==7 && hasActions && s.quickCatalog==null) s.loadQuickActions()
+    LaunchedEffect(page,hasProjects,hasActions,s.connected,s.stale,s.busy) {
+        if (page==5 && hasProjects && s.projects.isEmpty() && !s.busy) s.loadProjects()
+        if (page==7 && hasActions && s.quickCatalog==null && !s.busy) s.loadQuickActions()
         if (page==5 && !hasProjects && !s.busy) page=6
         if (page==7 && !hasActions && !s.busy) page=6
     }
