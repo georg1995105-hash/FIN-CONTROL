@@ -60,6 +60,18 @@ def tap(text):
     adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
     time.sleep(.4)
 
+def section(label):
+    # Narrow phones use four stable destinations; large tablets expose the
+    # full navigation rail. Both must reach exactly the same content.
+    if os.environ.get('CONTROL_QA_FORM_FACTOR','phone')=='phone':
+        tap('Меню')
+        tap({'Настройки':'Настройки и подключение',
+             'Автопилот':'Автопилот и состояние',
+             'Проекты':'Проекты и решения',
+             'Быстрые действия':'Быстрые действия'}[label])
+    else:
+        tap(label)
+
 def tap_task_events():
     # The single diagnostic card can move below the viewport when the offline
     # status/error banner appears. Keep the actual button and event assertions.
@@ -166,7 +178,7 @@ try:
     node('Сеанс активен. Срок действия до 12 часов.')
     node('Квоты ChatGPT');node('Обычное использование приостановлено');node('5 часов · использовано 54%')
     screenshot('12-usage')
-    tap('Проекты');tap('Тестовый проект');node('История решений');node('Записей пока нет.')
+    section('Проекты');tap('Тестовый проект');node('История решений');node('Записей пока нет.')
     enter('Решение','qa_decision')
     enter('Обоснование','qa_reason')
     tap('Записать решение')
@@ -177,7 +189,7 @@ try:
     tap('Главная')
     node('Тест платежей');node('Ошибка');node('Автопилот: Выключен')
     screenshot('01-home-failure')
-    tap('Автопилот')
+    section('Автопилот')
     node('Автоматический ремонт: Выключен')
     node('Есть подтверждённые отказы')
     node('Установить причину отказа')
@@ -202,7 +214,7 @@ try:
     node('qa_readonly')
     with server.lock:
         assert len(server.tasks)==1
-    tap('Настройки');tap('Выйти')
+    section('Настройки');tap('Выйти')
     node('Одноразовый код')
     with server.lock:
         assert server.token is None and len(server.tasks)==1
@@ -338,7 +350,7 @@ try:
     with server.lock:server.token=None
     tap('Обновить')
     node('Сеанс истёк или отозван. Подключитесь снова.')
-    tap('Настройки');node('Одноразовый код')
+    section('Настройки');node('Одноразовый код')
     screenshot('03-revoked')
     adb('shell','am','force-stop',PKG);start()
     node('Подключите персональный сервер управления.')
