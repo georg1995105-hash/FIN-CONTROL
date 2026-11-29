@@ -2,7 +2,7 @@ name: PHANTOM CONTROL signed candidate
 on:
   push:
     branches: [work/phantom-control-20261128]
-    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py", "tools/select_phantom_control_previous.py", "tools/test_select_phantom_control_previous.py"]
+    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py", "tools/select_phantom_control_previous.py", "tools/test_select_phantom_control_previous.py", "tools/verify_phantom_control_device.py"]
   workflow_dispatch:
 permissions:
   contents: read
