@@ -53,7 +53,12 @@ internal fun JSONObject.quickCatalog(expectedInstance: String): QuickCatalog {
 
 private fun JSONObject.summary(step: String): String = when (step) {
     "health" -> {
-        val state = optString("state", "unknown")
+        val state = when(optString("state", "unknown")) {
+            "confirmed_faults" -> "есть отказы"
+            "no_fault_observed" -> "отказов не обнаружено"
+            "degraded_observations" -> "есть нестабильность"
+            else -> "недостаточно данных"
+        }
         val c = optJSONObject("counts")
         val bad = c?.optInt("failed", 0) ?: 0
         val degraded = c?.optInt("degraded", 0) ?: 0
