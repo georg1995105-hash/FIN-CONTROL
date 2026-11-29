@@ -291,8 +291,18 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     fun loadQuickActions() {
         if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
         runWork {
-            quickCatalog=repository.quickCatalog()
-            quickHistory=repository.quickHistory()
+            try {
+                // Commit only a fully validated response; never display a partial catalog.
+                val catalog=repository.quickCatalog()
+                val history=repository.quickHistory()
+                quickCatalog=catalog
+                quickHistory=history
+            } catch(e:Exception) {
+                if ((getApplication<Application>().applicationInfo.flags and
+                    android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0)
+                    android.util.Log.e("ControlQuickActions", "Catalog load failed: "+e.javaClass.simpleName)
+                throw e
+            }
         }
     }
     fun saveQuickAction(title:String,steps:List<String>) {
