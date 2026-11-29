@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.collect
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -413,7 +415,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         }
     }
 }
-private val titles=listOf("Главная","Задачи","Чат","Настройки","Автопилот","Проекты","Меню","Быстрые действия")
+private val titles=listOf("Главная","Задачи","Чат","Настройки","Инфраструктура","Проекты","Меню","Быстрые действия")
 private fun statusLabel(value:String)=when(value){
     "ok"->"Работает";"degraded"->"Нестабильно";"failed"->"Ошибка";"unknown"->"Не проверено"
     "queued"->"В очереди";"running"->"Выполняется";"succeeded"->"Завершено";"needs_review"->"Требуется проверка"
@@ -457,7 +459,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
         Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build)
     val hasProjects=s.snapshot?.features?.contains("project_memory_v1")==true
     val hasActions=s.snapshot?.features?.contains("quick_actions_v1")==true
-    val railPages=listOf(0,1,2,3,4)+ (if(hasProjects)listOf(5)else emptyList())+
+    val railPages=listOf(0,2,1,6,4)+ (if(hasProjects)listOf(5)else emptyList())+
         (if(hasActions)listOf(7)else emptyList())
     // Automatically load each section once per journal/visit. A failed
     // request must not trigger an unbounded retry loop as busy toggles.
@@ -548,7 +550,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
         }else{
             // Four stable destinations avoid cramped labels and tiny touch targets
             // on narrow phones. Remaining sections stay one tap away in Menu.
-            val mainPages=listOf(0,1,2,6)
+            val mainPages=listOf(0,2,1,6)
             Scaffold(bottomBar={
                 NavigationBar {
                     mainPages.forEach { id ->
@@ -565,213 +567,403 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
         }
     }
 }
-@Composable private fun Body(modifier:Modifier,s:ControlState,page:Int,theme:String,onTheme:(String)->Unit,navigate:(Int)->Unit){
-    val scroll=rememberScrollState()
-    val scope=rememberCoroutineScope()
-    LaunchedEffect(page){scroll.scrollTo(0)}
-    // On wide screens keep the reading area centered instead of stretching cards
-    // across the entire tablet. The parent still owns the navigation rail.
-    Box(modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
-        Column(Modifier.widthIn(max=860.dp).fillMaxWidth().fillMaxHeight()
-            .verticalScroll(scroll).padding(16.dp),
-            verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Text(if(page==0)"PHANTOM CONTROL" else titles[page],style=MaterialTheme.typography.headlineSmall,modifier=Modifier.weight(1f))
-            IconButton(onClick={s.refresh()},enabled=!s.busy&&!s.refreshing&&s.connected){Icon(Icons.Filled.Refresh,"Обновить")}
-        }
-        // Keep controls in the same position while polling and while submitting.
-        Box(Modifier.fillMaxWidth().height(4.dp)){
-            if(s.busy||s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        s.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-        if(s.stale)Text("Нет актуальных данных сервера",color=MaterialTheme.colorScheme.onSurfaceVariant)
-        val snap=s.snapshot
-        if(s.storageDamaged)Text("Локальное хранилище недоступно. Данные не перезаписаны.",color=MaterialTheme.colorScheme.error)
-        if(s.cacheLocked)Text("Сеанс отозван. Для доступа к сохранённым данным подключитесь снова.")
-        if(s.pending.isNotEmpty())Text("Локальные поручения: "+s.pending.size)
-        if(s.syncWarning)Text("Фоновая отправка недоступна. Поручения сохранены; откройте приложение для синхронизации.")
-        when(page){
-            0 -> {
-                if(snap==null){Text(if(s.connected)"Ожидание данных сервера." else "Подключите персональный сервер управления.");Button(onClick={if(s.connected)s.refresh() else navigate(3)},enabled=!s.busy){Text(if(s.connected)"Повторить" else "Подключение")}}
-                else{
-                    Text("Последнее наблюдение: "+snap.observedAt.ifBlank{"Нет данных"},
-                        style=MaterialTheme.typography.bodySmall)
-                    Text("Автопилот: "+statusLabel(snap.autopilot),
-                        style=MaterialTheme.typography.bodyMedium)
-                    val problems=snap.services.filter{it.state!="ok"}
-                    val unknown=snap.services.count{it.state=="unknown"}
-                    val failed=snap.services.count{it.state=="failed"}
-                    val degraded=snap.services.count{it.state=="degraded"}
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                            Text(if(s.stale)"Нужны свежие данные"
-                                 else if(failed>0)"Есть подтверждённые отказы"
-                                 else if(problems.isNotEmpty())"Требуется внимание"
-                                 else "Отказов в наблюдениях не обнаружено",
-                                 style=MaterialTheme.typography.titleMedium)
-                            Text("Сервисов: "+snap.services.size+
-                                " · Ошибок: "+failed+" · Нестабильных: "+degraded+
-                                " · Неизвестно: "+unknown,
-                                style=MaterialTheme.typography.bodySmall)
-                            if(snap.assessment?.coverageComplete==false)
-                                Text("Проверены не все показатели.",
-                                     style=MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    if(snap.services.isEmpty())Text("Нет подтверждённых наблюдений.")
-                    var showAll by rememberSaveable { mutableStateOf(false) }
-                    val visibleServices=if(showAll) snap.services else problems.take(6)
-                    visibleServices.forEach{item->
-                        Card(Modifier.fillMaxWidth()){
-                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                Text(item.name,style=MaterialTheme.typography.titleMedium)
-                                Text(if(s.stale)"Данные устарели" else statusLabel(item.state))
-                                Text(if(s.stale)"Обновите подключение" else item.detail,
-                                     style=MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                    if(snap.services.size>visibleServices.size || showAll)
-                        TextButton(onClick={showAll=!showAll}){
-                            Text(if(showAll)"Свернуть список" else "Все сервисы ("+snap.services.size+")")
-                        }
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        Button(onClick={navigate(1)}){Text("Задачи")}
-                        if("quick_actions_v1" in snap.features)
-                            OutlinedButton(onClick={navigate(7)}){Text("Быстрые действия")}
-                    }
-                }
-            }
-            1,2 -> {
-                val available=snap?.capabilities.orEmpty().filter{if(page==2)it.kind=="chat" else it.kind!="chat"}
-                if(available.isEmpty())Text("Сервер пока не предоставил доступного исполнителя.")
-                else{
-                    val isChat=page==2
-                    val selectedKind=if(isChat)"chat" else s.composerInput.taskKind?:available.first().kind
-                    val selected=available.firstOrNull{it.kind==selectedKind}
-                    val selectedModel=s.composerInput.modelFor(selectedKind,selected?.models.orEmpty())
-                    val supportsHistory=snap?.features?.contains("chat_parent")==true
-                    if(isChat && supportsHistory){
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Text(if(s.missingChatParent)"Предыдущий диалог недоступен. Выберите диалог или начните новый." else if(s.chatParent==null)"Без предыдущего контекста" else "Продолжение: "+s.chatParent!!.title.take(80),modifier=Modifier.weight(1f))
-                            OutlinedButton(onClick={s.selectConversation(null)},enabled=!s.busy){Text("Новый диалог")}
-                        }
-                        Text("В контекст входят до шести предыдущих ответов выбранного диалога.",style=MaterialTheme.typography.bodySmall)
-                        if(s.pendingChat!=null)Text("Ответ готовится. Можно начать новый диалог, не отменяя отправленный запрос.")
-                    }
-                    if(!isChat){
-                        Text("Тип задачи")
-                        available.forEach{c-> FilterChip(c.kind==selectedKind,{if(c.kind!=selectedKind)c.models.firstOrNull()?.let{s.chooseExecutor(c.kind,it)}},{Text(kindLabel(c.kind))},enabled=!s.busy)}
-                    }
-                    Text("Исполнитель")
-                    ProfilePicker(selected?.models.orEmpty(),selectedModel,!s.busy&&!s.storageDamaged&&!s.cacheLocked){s.chooseExecutor(selectedKind,it)}
-                    if(selected==null||selectedModel==null||selectedModel !in selected.models)
-                        Text("Выбранный исполнитель недоступен. Выберите доступного исполнителя.",color=MaterialTheme.colorScheme.error)
-                    val message=if(isChat)s.chatDraft else s.draft
-                    OutlinedTextField(message,{s.editDraft(isChat,it,selectedKind,selectedModel)},Modifier.fillMaxWidth(),label={Text(if(isChat)"Сообщение" else "Поручение")},minLines=3,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked)
-                    val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
-                    if(message.isNotEmpty()||message!=saved||s.draftSaving){
-                        Text(if(s.draftSaveFailed)"Черновик не сохранён" else if(message==saved&&!s.draftSaving)"Черновик сохранён" else "Сохранение черновика…",style=MaterialTheme.typography.bodySmall)
-                    }
-                    Button(onClick={selectedModel?.let{s.submit(selectedKind,it)}},enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&selectedModel!=null&&s.canQueue(selectedKind,selectedModel)&&(!isChat||s.pendingChat==null)){Text(if(s.stale||!s.connected)"Сохранить поручение" else if(isChat)"Отправить" else "Запустить")}
-                }
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(if(page==2)"История диалогов" else "История задач",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
-                    if(snap?.features?.contains("task_history_v1")==true)
-                        TextButton(onClick={s.openHistory(if(page==2)"chat" else "diagnose")},enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked){Text("Вся история")}
-                }
-                val tasks=snap?.tasks.orEmpty().filter{if(page==2)it.kind=="chat" else it.kind!="chat"}
-                if(tasks.isEmpty())Text("Задач нет.")
-                tasks.forEach{t->
-                    Card(Modifier.fillMaxWidth()){
-                        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                            Text(t.title,style=MaterialTheme.typography.titleMedium)
-                            Text(statusLabel(t.state))
-                            if(t.result.isNotBlank())Text(t.result)
-                            if(t.kind=="chat" && t.parentId!=null)Text("Продолжение диалога",style=MaterialTheme.typography.bodySmall)
-                            if(t.kind=="chat" && t.state=="succeeded" && snap?.features?.contains("chat_parent")==true)
-                                TextButton(onClick={s.selectConversation(t);scope.launch{scroll.animateScrollTo(0)}},enabled=!s.busy){Text("Продолжить")}
-                            val local=s.pending.firstOrNull{it.id==t.id}
-                            if(local!=null&&!local.attempted)TextButton(onClick={s.discard(t.id)},enabled=!s.busy){Text("Удалить локальное поручение")}
-                            if(local?.blocked==true&&!local.acknowledged)TextButton(onClick={s.retry(t.id)},enabled=!s.busy){Text("Повторить отправку")}
-                            if(local==null&&t.state in setOf("queued","paused")&&snap?.features?.contains("cancel_queued")==true)
-                                OutlinedButton(onClick={s.cancel(t)},enabled=!s.busy&&!s.stale&&s.connected){Text("Отменить")}
-                            if(local==null&&t.state in setOf("queued","paused")&&snap?.features?.contains("pause_queued")==true)
-                                OutlinedButton(onClick={s.transition(t,if(t.state=="queued")"pause" else "resume")},enabled=!s.busy&&!s.stale&&s.connected){Text(if(t.state=="queued")"Приостановить" else "Возобновить")}
-                            Text(t.id,style=MaterialTheme.typography.bodySmall)
-                            if(local==null&&snap?.features?.contains("task_events_v1")==true)
-                                TextButton(onClick={s.openEvents(t)},enabled=s.canOpenEvents(t)){Text("Этапы")}
-                        }
-                    }
-                }
-            }
-            4 -> {
-                Text("Автоматический ремонт: "+statusLabel(snap?.autopilot?:"unknown"))
-                Text("Только диагностика. Изменения инфраструктуры не выполняются.")
-                val a=snap?.assessment
-                if(s.stale)Text("Нет свежих подтверждённых данных")
-                else if(a==null)Text("Сервер не предоставил заключение.")
-                else{
-                    Text(when(a.state){
-                        "confirmed_faults"->"Есть подтверждённые отказы"
-                        "insufficient_evidence"->"Недостаточно данных"
-                        "degraded_observations"->"Обнаружена нестабильность"
-                        else->"Отказов в наблюдениях не обнаружено"
-                    },style=MaterialTheme.typography.titleLarge)
-                    if(!a.coverageComplete)Text("Проверены не все необходимые показатели.")
-                    a.findings.forEach{f->
-                        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Text(f.name,style=MaterialTheme.typography.titleMedium)
-                            Text(statusLabel(f.state))
-                            Text(when(f.nextStep){
-                                "investigate_cause"->"Установить причину отказа"
-                                "confirm_observation"->"Подтвердить нестабильность"
-                                else->"Получить актуальные данные"
-                            })
-                        }}
-                    }
-                }
-                Button(onClick={navigate(1)},enabled=snap?.capabilities?.any{it.kind=="diagnose"}==true){Text("Перейти к диагностике")}
-            }
-            5 -> ProjectsScreen(s)
-            7 -> QuickActionsSection(s)
-            6 -> {
-                Text("Разделы управления",style=MaterialTheme.typography.titleLarge)
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick={navigate(3)}){Text("Настройки и подключение")}
-                        TextButton(onClick={navigate(4)}){Text("Автопилот и состояние")}
-                        if(snap?.features?.contains("project_memory_v1")==true)
-                            TextButton(onClick={navigate(5)}){Text("Проекты и решения")}
-                        if(snap?.features?.contains("quick_actions_v1")==true)
-                            TextButton(onClick={navigate(7)}){Text("Быстрые действия")}
-                    }
-                }
-                Text("Все операции доступны также с планшета через боковое меню.",
-                    style=MaterialTheme.typography.bodySmall)
-            }
-            3 -> {
-                Text("Сервер управления")
-                OutlinedTextField(s.origin,{s.origin=it},Modifier.fillMaxWidth(),label={Text("HTTPS-адрес")},singleLine=true,enabled=!s.busy&&!s.connected&&!s.hasLocalData&&!s.storageDamaged)
-                if(!s.connected) OutlinedTextField(s.pairingCode,{s.pairingCode=it},Modifier.fillMaxWidth(),label={Text("Одноразовый код")},singleLine=true,visualTransformation=PasswordVisualTransformation(),enabled=!s.busy)
-                Text(if(s.connected)"Сеанс активен. Срок действия до 12 часов." else "Код действует 10 минут. Получите его через доверенный канал владельца.")
-                var confirmClear by remember { mutableStateOf(false) }
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Button(onClick={s.connect()},enabled=!s.busy&&!s.connected&&!s.storageDamaged){Text("Подключить")}
-                    OutlinedButton(onClick={if(s.pending.isEmpty()&&s.draft.isEmpty()&&s.chatDraft.isEmpty())s.disconnect() else confirmClear=true},enabled=!s.busy&&s.connected){Text("Выйти")}
-                }
-                if(!s.connected&&(s.hasLocalData||s.storageDamaged))TextButton(onClick={confirmClear=true},enabled=!s.busy){Text("Удалить локальные данные")}
-                if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Удалить локальные данные?")},text={Text("Сохранённые на телефоне данные и неотправленные поручения будут удалены. Серверные задачи не отменяются.")},confirmButton={TextButton(onClick={confirmClear=false;if(s.connected)s.disconnect()else s.clearLocal()}){Text("Удалить")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Отмена")}})
-                if (snap?.features?.contains("codex_usage_v1") == true) CodexQuotaCard(snap.codexUsage, s.stale)
-                if (snap?.features?.contains("ota_candidate_v1") == true) UpdateSection(s)
-                Text("Тема оформления",style=MaterialTheme.typography.titleLarge)
-                listOf("auto" to "Авто","graphite" to "Графит","navy" to "Тёмно-синяя","light" to "Светлая").forEach{(key,label)->FilterChip(theme==key,{onTheme(key)},{Text(label)})}
-            }
-        }
+
+@Composable private fun ControlCard(
+    title:String, subtitle:String?=null, modifier:Modifier=Modifier,
+    content:@Composable ColumnScope.()->Unit
+) {
+    Card(
+        modifier=modifier.fillMaxWidth(),
+        shape=RoundedCornerShape(24.dp),
+        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)
+        ) {
+            Text(title,style=MaterialTheme.typography.titleLarge)
+            if(!subtitle.isNullOrBlank()) Text(subtitle,style=MaterialTheme.typography.bodyMedium,
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
+            content()
         }
     }
 }
 
+@Composable private fun StateTag(state:String, override:String?=null) {
+    val content=override?:statusLabel(state)
+    val color=when(state) {
+        "failed","needs_review","blocked"->MaterialTheme.colorScheme.error
+        "running","queued","degraded","waiting_connection","sent_waiting"->MaterialTheme.colorScheme.primary
+        else->MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(shape=RoundedCornerShape(100.dp),color=MaterialTheme.colorScheme.surfaceVariant) {
+        Text(content,color=color,style=MaterialTheme.typography.labelMedium,
+            modifier=Modifier.padding(horizontal=12.dp,vertical=7.dp))
+    }
+}
+
+@Composable private fun ActionTile(title:String,subtitle:String,enabled:Boolean=true,onClick:()->Unit) {
+    OutlinedButton(
+        onClick=onClick,enabled=enabled,
+        modifier=Modifier.fillMaxWidth().heightIn(min=78.dp),
+        shape=RoundedCornerShape(18.dp),
+        contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp)
+    ) {
+        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Text(title,style=MaterialTheme.typography.titleSmall)
+            Text(subtitle,style=MaterialTheme.typography.bodySmall,maxLines=2,
+                overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable private fun TaskResultCard(
+    t:Task,s:ControlState,isChat:Boolean,continueChat:(Task)->Unit
+) {
+    val local=s.pending.firstOrNull{it.id==t.id}
+    ControlCard(t.title,if(isChat) t.model?.let{modelLabel(it)} else kindLabel(t.kind)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            StateTag(t.state)
+            Spacer(Modifier.weight(1f))
+            if(local==null&&s.snapshot?.features?.contains("task_events_v1")==true)
+                TextButton(onClick={s.openEvents(t)},enabled=s.canOpenEvents(t)){Text("Этапы")}
+        }
+        if(t.result.isNotBlank()) {
+            Surface(shape=RoundedCornerShape(16.dp),
+                color=MaterialTheme.colorScheme.surfaceVariant) {
+                Text(t.result,Modifier.fillMaxWidth().padding(14.dp),
+                    style=MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if(isChat&&t.parentId!=null)
+            Text("Ответ с учётом предыдущего диалога",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(isChat&&t.state=="succeeded"&&s.snapshot?.features?.contains("chat_parent")==true)
+            Button(onClick={continueChat(t)},enabled=!s.busy){Text("Продолжить диалог")}
+        if(local!=null&&!local.attempted)
+            TextButton(onClick={s.discard(t.id)},enabled=!s.busy){Text("Удалить неотправленное")}
+        if(local?.blocked==true&&!local.acknowledged)
+            OutlinedButton(onClick={s.retry(t.id)},enabled=!s.busy){Text("Повторить отправку")}
+        if(local==null&&t.state in setOf("queued","paused")) {
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                if(s.snapshot?.features?.contains("pause_queued")==true)
+                    OutlinedButton(onClick={s.transition(t,if(t.state=="queued")"pause" else "resume")},
+                        enabled=!s.busy&&!s.stale&&s.connected) {
+                        Text(if(t.state=="queued")"Приостановить" else "Возобновить")
+                    }
+                if(s.snapshot?.features?.contains("cancel_queued")==true)
+                    TextButton(onClick={s.cancel(t)},enabled=!s.busy&&!s.stale&&s.connected) {
+                        Text("Отменить")
+                    }
+            }
+        }
+    }
+}
+
+@Composable private fun Body(
+    modifier:Modifier,s:ControlState,page:Int,theme:String,
+    onTheme:(String)->Unit,navigate:(Int)->Unit
+) {
+    val scroll=rememberScrollState()
+    val scope=rememberCoroutineScope()
+    LaunchedEffect(page){scroll.scrollTo(0)}
+    val snap=s.snapshot
+    Box(modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max=1000.dp).fillMaxWidth().fillMaxHeight()
+                .verticalScroll(scroll).padding(horizontal=16.dp,vertical=20.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if(page==0)"PHANTOM CONTROL" else titles[page],
+                        style=MaterialTheme.typography.headlineMedium)
+                    Text(if(page==0)"Персональный центр управления" else
+                        "Все необходимые действия в одном месте",
+                        style=MaterialTheme.typography.bodySmall,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick={s.refresh()},enabled=!s.busy&&!s.refreshing&&s.connected) {
+                    Icon(Icons.Filled.Refresh,"Обновить")
+                }
+            }
+            if(s.busy||s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(s.error!=null||s.storageDamaged||s.cacheLocked||s.syncWarning) {
+                ControlCard("Требуется внимание") {
+                    s.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+                    if(s.storageDamaged)Text("Локальное хранилище недоступно. Данные не перезаписаны.")
+                    if(s.cacheLocked)Text("Сеанс отозван. Для доступа к данным подключитесь снова.")
+                    if(s.syncWarning)Text("Поручения сохранены. Фоновая отправка временно недоступна.")
+                }
+            }
+            if(s.stale)StateTag("waiting_connection","Нет актуальных данных сервера")
+            when(page) {
+                0 -> {
+                    ControlCard("CONTROL", "Подключение и состояние сервера") {
+                        Row(verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            StateTag(if(!s.connected)"unknown" else if(s.stale)"degraded" else "ok",
+                                if(!s.connected)"Не подключён" else if(s.stale)"Нет связи" else "Подключён")
+                            if(snap!=null) StateTag(snap.autopilot,"Автопилот: "+statusLabel(snap.autopilot))
+                        }
+                        if(snap==null)Text(if(s.connected)"Ожидание данных сервера." else
+                            "Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.")
+                        else {
+                            val failed=snap.services.count{it.state=="failed"}
+                            val degraded=snap.services.count{it.state=="degraded"}
+                            val unknown=snap.services.count{it.state=="unknown"}
+                            Text("Сервисов: "+snap.services.size+"  ·  Сбоев: "+failed+
+                                "  ·  Нестабильно: "+degraded+"  ·  Не проверено: "+unknown,
+                                style=MaterialTheme.typography.bodyMedium)
+                            Text("Последнее наблюдение: "+snap.observedAt.ifBlank{"Нет данных"},
+                                style=MaterialTheme.typography.bodySmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Button(onClick={if(s.connected)s.refresh() else navigate(3)},enabled=!s.busy){
+                            Text(if(s.connected)"Обновить состояние" else "Подключение")
+                        }
+                    }
+                    if(snap?.features?.contains("codex_usage_v1")==true)
+                        CodexQuotaCard(snap.codexUsage,s.stale)
+                    ControlCard("Быстрый доступ","Выберите, что нужно сделать") {
+                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.weight(1f)){
+                                ActionTile("Спросить ИИ","Новый вопрос или продолжение",s.connected){navigate(2)}
+                            }
+                            Box(Modifier.weight(1f)){
+                                ActionTile("Поручить задачу","Запустить диагностику",s.connected){navigate(1)}
+                            }
+                        }
+                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.weight(1f)){
+                                ActionTile("Сервисы","Состояние и проблемы",s.connected){navigate(4)}
+                            }
+                            Box(Modifier.weight(1f)){
+                                ActionTile("Быстрые действия","Ваши готовые проверки",
+                                    snap?.features?.contains("quick_actions_v1")==true){navigate(7)}
+                            }
+                        }
+                    }
+                    ControlCard("Активные поручения") {
+                        val active=snap?.tasks.orEmpty().filter{
+                            it.state in setOf("queued","running","paused","waiting_connection","sent_waiting")
+                        }
+                        if(active.isEmpty())Text("Сейчас нет выполняемых поручений.")
+                        active.take(4).forEach { task->
+                            Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                                Text(task.title,style=MaterialTheme.typography.titleSmall,
+                                    maxLines=2,overflow=TextOverflow.Ellipsis)
+                                StateTag(task.state)
+                                HorizontalDivider()
+                            }
+                        }
+                        TextButton(onClick={navigate(1)}){Text("Все задачи")}
+                    }
+                    if(snap!=null)ControlCard("Инфраструктура","Краткая сводка наблюдений") {
+                        val problems=snap.services.filter{it.state!="ok"}
+                        if(problems.isEmpty())Text(if(snap.services.isEmpty())
+                            "Наблюдений пока нет." else "Подтверждённых отказов в наблюдениях нет.")
+                        problems.take(3).forEach{item->
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Text(item.name,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                                StateTag(if(s.stale)"unknown" else item.state)
+                            }
+                        }
+                        TextButton(onClick={navigate(4)}){Text("Подробнее")}
+                    }
+                }
+                1,2 -> {
+                    val isChat=page==2
+                    val available=snap?.capabilities.orEmpty().filter{
+                        if(isChat)it.kind=="chat" else it.kind!="chat"
+                    }
+                    ControlCard(if(isChat)"Новый запрос" else "Новое поручение",
+                        if(isChat)"Общайтесь с ИИ и возвращайтесь к своим диалогам" else
+                            "Сформулируйте цель, выберите исполнителя и запустите задачу") {
+                        if(isChat&&snap?.features?.contains("chat_parent")==true) {
+                            Text(if(s.missingChatParent)"Предыдущий диалог недоступен. Выберите другой." else
+                                if(s.chatParent==null)"Без предыдущего контекста" else
+                                    "Продолжение: "+s.chatParent!!.title.take(80),
+                                style=MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick={s.selectConversation(null)},enabled=!s.busy){
+                                Text("Новый диалог")
+                            }
+                            if(s.pendingChat!=null)StateTag("running","Ответ готовится")
+                        }
+                        if(available.isEmpty()) Text("Сервер пока не предоставил доступного исполнителя.")
+                        else {
+                            val selectedKind=if(isChat)"chat" else
+                                s.composerInput.taskKind?.takeIf{kind->available.any{it.kind==kind}}
+                                    ?:available.first().kind
+                            val selected=available.firstOrNull{it.kind==selectedKind}
+                            val selectedModel=s.composerInput.modelFor(selectedKind,selected?.models.orEmpty())
+                            if(!isChat) {
+                                Text("Режим",style=MaterialTheme.typography.titleSmall)
+                                available.forEach{c->
+                                    FilterChip(c.kind==selectedKind,{
+                                        if(c.kind!=selectedKind)c.models.firstOrNull()?.let{
+                                            s.chooseExecutor(c.kind,it)
+                                        }
+                                    },{Text(kindLabel(c.kind))},enabled=!s.busy)
+                                }
+                            }
+                            Text("Модель и уровень размышления",style=MaterialTheme.typography.titleSmall)
+                            ProfilePicker(selected?.models.orEmpty(),selectedModel,
+                                !s.busy&&!s.storageDamaged&&!s.cacheLocked) {
+                                s.chooseExecutor(selectedKind,it)
+                            }
+                            val message=if(isChat)s.chatDraft else s.draft
+                            OutlinedTextField(message,{
+                                s.editDraft(isChat,it,selectedKind,selectedModel)
+                            },Modifier.fillMaxWidth(),label={
+                                Text(if(isChat)"Сообщение" else "Поручение")
+                            },minLines=3,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked,
+                                shape=RoundedCornerShape(18.dp))
+                            val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
+                            if(message.isNotEmpty()||message!=saved||s.draftSaving) {
+                                Text(if(s.draftSaveFailed)"Черновик не сохранён" else
+                                    if(message==saved&&!s.draftSaving)"Черновик сохранён" else
+                                        "Сохранение черновика…",
+                                    style=MaterialTheme.typography.bodySmall)
+                            }
+                            Button(onClick={selectedModel?.let{s.submit(selectedKind,it)}},
+                                enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&
+                                    selectedModel!=null&&s.canQueue(selectedKind,selectedModel)&&
+                                    (!isChat||s.pendingChat==null),
+                                modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) {
+                                Text(if(s.stale||!s.connected)"Сохранить поручение" else
+                                    if(isChat)"Отправить" else "Запустить")
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Text(if(isChat)"История диалогов" else "История задач",
+                            style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+                        if(snap?.features?.contains("task_history_v1")==true)
+                            TextButton(onClick={s.openHistory(if(isChat)"chat" else "diagnose")},
+                                enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked){
+                                Text("Вся история")
+                            }
+                    }
+                    val tasks=snap?.tasks.orEmpty().filter{
+                        if(isChat)it.kind=="chat" else it.kind!="chat"
+                    }
+                    if(tasks.isEmpty())ControlCard("Пока пусто"){
+                        Text(if(isChat)"Начните новый разговор." else "Создайте первое поручение.")
+                    }
+                    tasks.take(30).forEach{task->
+                        TaskResultCard(task,s,isChat) {
+                            s.selectConversation(it)
+                            scope.launch{scroll.animateScrollTo(0)}
+                        }
+                    }
+                }
+                4 -> {
+                    ControlCard("Диагностика","Проверки только читают данные. Автоматический ремонт не включён.") {
+                        StateTag(snap?.autopilot?:"unknown","Автопилот: "+statusLabel(snap?.autopilot?:"unknown"))
+                        val a=snap?.assessment
+                        Text(if(s.stale)"Нет свежих подтверждённых данных" else if(a==null)
+                            "Сервер не предоставил заключение." else when(a.state){
+                                "confirmed_faults"->"Есть подтверждённые отказы"
+                                "insufficient_evidence"->"Недостаточно данных"
+                                "degraded_observations"->"Обнаружена нестабильность"
+                                else->"Отказов в наблюдениях не обнаружено"
+                            })
+                        if(a?.coverageComplete==false)Text("Проверены не все необходимые показатели.")
+                        Button(onClick={navigate(1)},
+                            enabled=snap?.capabilities?.any{it.kind=="diagnose"}==true){
+                            Text("Поручить диагностику")
+                        }
+                    }
+                    snap?.assessment?.findings.orEmpty().forEach{finding->
+                        ControlCard(finding.name){
+                            StateTag(finding.state)
+                            Text(when(finding.nextStep) {
+                                "investigate_cause"->"Нужно установить причину отказа"
+                                "confirm_observation"->"Нужно подтвердить нестабильность"
+                                else->"Нужно получить актуальные данные"
+                            })
+                        }
+                    }
+                    if(snap?.services.isNullOrEmpty())ControlCard("Сервисы"){
+                        Text("Наблюдений пока нет.")
+                    }
+                    else snap!!.services.forEach{item->
+                        ControlCard(item.name){
+                            StateTag(if(s.stale)"unknown" else item.state)
+                            Text(if(s.stale)"Обновите подключение" else item.detail)
+                        }
+                    }
+                }
+                5 -> ControlCard("Проекты","История решений и связанная разработка"){
+                    ProjectsScreen(s)
+                }
+                7 -> ControlCard("Быстрые действия","Запуск реальных разрешённых серверных проверок"){
+                    QuickActionsSection(s)
+                }
+                6 -> {
+                    ControlCard("Разделы","Настройки и дополнительные возможности"){
+                        ActionTile("Настройки","Подключение, безопасность и оформление"){navigate(3)}
+                        ActionTile("Инфраструктура","Состояние сервисов и диагностика"){navigate(4)}
+                        if(snap?.features?.contains("project_memory_v1")==true)
+                            ActionTile("Проекты","История решений и изменений"){navigate(5)}
+                        if(snap?.features?.contains("quick_actions_v1")==true)
+                            ActionTile("Быстрые действия","Создание и запуск проверок"){navigate(7)}
+                    }
+                }
+                3 -> {
+                    ControlCard("Защищённое подключение","Данные и задания принадлежат только вашему серверу") {
+                        OutlinedTextField(s.origin,{s.origin=it},Modifier.fillMaxWidth(),
+                            label={Text("HTTPS-адрес")},singleLine=true,
+                            enabled=!s.busy&&!s.connected&&!s.hasLocalData&&!s.storageDamaged)
+                        if(!s.connected)OutlinedTextField(s.pairingCode,{s.pairingCode=it},
+                            Modifier.fillMaxWidth(),label={Text("Одноразовый код")},singleLine=true,
+                            visualTransformation=PasswordVisualTransformation(),enabled=!s.busy)
+                        Text(if(s.connected)"Сеанс активен. Срок действия до 12 часов." else
+                            "Код действует 10 минут. Получите его через доверенный канал владельца.",
+                            style=MaterialTheme.typography.bodySmall)
+                        var confirmClear by remember { mutableStateOf(false) }
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Button(onClick={s.connect()},enabled=!s.busy&&!s.connected&&!s.storageDamaged){
+                                Text("Подключить")
+                            }
+                            OutlinedButton(onClick={
+                                if(s.pending.isEmpty()&&s.draft.isEmpty()&&s.chatDraft.isEmpty())
+                                    s.disconnect() else confirmClear=true
+                            },enabled=!s.busy&&s.connected){Text("Выйти")}
+                        }
+                        if(!s.connected&&(s.hasLocalData||s.storageDamaged))
+                            TextButton(onClick={confirmClear=true},enabled=!s.busy){
+                                Text("Удалить локальные данные")
+                            }
+                        if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},
+                            title={Text("Удалить локальные данные?")},
+                            text={Text("Сохранённые данные и неотправленные поручения будут удалены. Серверные задачи не отменяются.")},
+                            confirmButton={TextButton(onClick={
+                                confirmClear=false
+                                if(s.connected)s.disconnect() else s.clearLocal()
+                            }){Text("Удалить")}},
+                            dismissButton={TextButton(onClick={confirmClear=false}){Text("Отмена")}})
+                    }
+                    ControlCard("Оформление","По умолчанию используется тема устройства") {
+                        listOf("auto" to "Авто","light" to "Светлая",
+                            "graphite" to "Графит","navy" to "Тёмно-синяя").forEach{(key,label)->
+                            FilterChip(theme==key,{onTheme(key)},{Text(label)},
+                                modifier=Modifier.fillMaxWidth())
+                        }
+                    }
+                    if(snap?.features?.contains("codex_usage_v1")==true)
+                        CodexQuotaCard(snap.codexUsage,s.stale)
+                    if(snap?.features?.contains("ota_candidate_v1")==true)
+                        ControlCard("Обновления","Проверка подлинности APK перед установкой") {
+                            UpdateSection(s)
+                        }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun CodexQuotaCard(usage: CodexUsage?, offline: Boolean) {
