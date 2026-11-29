@@ -129,9 +129,9 @@ def main(cert,key,older,current,manifest):
     try:
         adb('install','-r',str(prior),timeout=140)
         assert installed_version(previous_code,15), 'Initial signed release has the wrong version'
-        # This is a disposable emulator: explicitly permit system package install
-        # while retaining the genuine Android Package Installer confirmation.
-        adb('shell','appops','set',PKG,'REQUEST_INSTALL_PACKAGES','allow')
+        # Deliberately deny the permission: the user must pass through the real
+        # Android unknown-sources screen, not an already-granted app-op.
+        adb('shell','appops','set',PKG,'REQUEST_INSTALL_PACKAGES','ignore')
         adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
         locate('Подключите персональный сервер управления.',actionable=False,scroll=False)
         tap('Подключение',scroll=False)
@@ -147,16 +147,24 @@ def main(cert,key,older,current,manifest):
         locate('Доступен кандидат '+release['versionName'],actionable=False)
         screenshot('02-update-offered')
         tap('Загрузить и установить')
-        # Never grant silent installation: the actual OS confirmation is required.
+        # This must open the real Android permission screen. Grant permission
+        # while it is visible and take the backend offline before returning.
+        wait_for(lambda root: root if any(
+            node.get('package') == 'com.android.settings'
+            for node in root.iter()) else None,limit=60)
+        screenshot('03-unknown-sources-settings')
+        adb('shell','appops','set',PKG,'REQUEST_INSTALL_PACKAGES','allow')
+        with service.lock:
+            service.online = False
+        adb('shell','input','keyevent','4')
+        # Callback resumes installation with the locally verified APK,
+        # without requiring a network/session round-trip.
         button=wait_for(lambda root: next(
             (find_node(root,t,actionable=True) for t in
              ('Update','Install','Обновить','Установить')
              if find_node(root,t,actionable=True) is not None),None),limit=60)
         x1,y1,x2,y2=map(int,re.findall(r'\d+',button.get('bounds')))
         screenshot('03-system-installer')
-        # Completing an already verified download must not need a live backend.
-        with service.lock:
-            service.online = False
         adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
         assert installed_version(release['versionCode'],100), 'Android did not install the new APK'
         adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
@@ -166,7 +174,7 @@ def main(cert,key,older,current,manifest):
         screenshot('04-upgraded-app')
         (OUT/'result.txt').write_text(
             f'SIGNED_LAB_OTA_UPGRADE_{previous_code}_TO_{release["versionCode"]}_PASS; '
-            'SYSTEM_INSTALLER_CONFIRMED; OFFLINE_INSTALL; SETTINGS_PRESERVED\n')
+            'SYSTEM_INSTALLER_CONFIRMED; PERMISSION_CALLBACK; OFFLINE_INSTALL; SETTINGS_PRESERVED\n')
         print((OUT/'result.txt').read_text())
     except BaseException:
         screenshot('failure')
