@@ -68,3 +68,26 @@ internal fun DevelopmentRequest.jsonBody(instance: String): JSONObject {
         .put("project_id", project).put("base", base).put("profile", profile)
         .put("request", prompt).put("paths", JSONArray(paths))
 }
+
+
+/** Keep an uncertain development request bound to the exact server journal. */
+internal data class PendingDevelopment(val instanceId: String, val draft: DevelopmentRequest) {
+    init {
+        require(UUID.fromString(instanceId).toString() == instanceId)
+        draft.validate()
+    }
+}
+
+internal fun PendingDevelopment.offlineJson(): JSONObject =
+    JSONObject().put("instance_id", instanceId).put("body", draft.jsonBody(instanceId))
+
+internal fun JSONObject.readPendingDevelopment(): PendingDevelopment {
+    val instance = getString("instance_id")
+    val body = getJSONObject("body")
+    require(body.getString("instance_id") == instance)
+    val rawPaths = body.getJSONArray("paths")
+    val draft = DevelopmentRequest(body.getString("request_id"), body.getString("project_id"),
+        body.getString("base"), body.getString("profile"), body.getString("request"),
+        List(rawPaths.length()) { rawPaths.getString(it) })
+    return PendingDevelopment(instance, draft)
+}

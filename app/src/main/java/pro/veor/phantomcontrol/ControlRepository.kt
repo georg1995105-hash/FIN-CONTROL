@@ -15,7 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 internal data class LocalView(val origin:String?=null,val connected:Boolean=false,val snapshot:Snapshot?=null,
-    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList())
+    val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList(),val developmentPending:PendingDevelopment? = null)
 
 internal class ControlRepository private constructor(private val context:Context) {
     companion object {
@@ -38,7 +38,8 @@ internal class ControlRepository private constructor(private val context:Context
         mutable.value=LocalView(r?.origin,!damaged&&r?.client()!=null,if(r?.locked==true)null else r?.snapshot,
             if(r?.locked==true)emptyList() else r?.pending.orEmpty(),!fresh||damaged,damaged,r?.locked==true,syncWarning,if(damaged||r?.locked==true)null else r?.composer,
             if(damaged||r?.locked==true)emptyList() else r?.history.orEmpty(),
-            if(damaged||r?.locked==true)emptyList() else r?.eventPages.orEmpty())
+            if(damaged||r?.locked==true)emptyList() else r?.eventPages.orEmpty(),
+            if(damaged||r?.locked==true)null else r?.developmentPending)
     }
     private fun loadLocked(){
         if(loaded)return
@@ -218,9 +219,24 @@ internal class ControlRepository private constructor(private val context:Context
     suspend fun developmentCatalog() = capabilityRequest("project_development_v1") { client, instance ->
         client.developmentCatalog(instance) }
     suspend fun developmentJobs() = capabilityRequest("project_development_v1") { client, instance ->
-        client.developmentJobs(instance) }
+        val jobs=client.developmentJobs(instance)
+        val pending=record?.developmentPending
+        if(pending?.instanceId==instance && jobs.any{it.id==pending.draft.id})
+            save(checkNotNull(record).copy(developmentPending=null))
+        jobs
+    }
     suspend fun submitDevelopment(request: DevelopmentRequest) = capabilityRequest("project_development_v1") { client, instance ->
-        client.submitDevelopment(instance, request) }
+        val pending=PendingDevelopment(instance,request)
+        val old=checkNotNull(record)
+        require(old.developmentPending == null || old.developmentPending == pending) {
+            "Неопределённый результат предыдущего поручения. Сначала проверьте историю задач."
+        }
+        // Persist the exact request ID and journal identity before the first network write.
+        save(old.copy(developmentPending=pending))
+        val receipt=client.submitDevelopment(instance,request)
+        save(checkNotNull(record).copy(developmentPending=null))
+        receipt
+    }
     suspend fun quickCatalog() =
         capabilityRequest("quick_actions_v1") { client, instance -> client.quickCatalog(instance) }
     suspend fun quickHistory() =

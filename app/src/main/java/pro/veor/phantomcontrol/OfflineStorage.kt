@@ -64,6 +64,7 @@ internal data class LocalRecord(
     val origin:String,val token:String?,val expiresAt:Long,val snapshot:Snapshot?,
     val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState(),val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList(),
     val quickSave: PendingQuickSave? = null, val quickRuns: Map<String,String> = emptyMap(),
+    val developmentPending: PendingDevelopment? = null,
 ) {
     fun lookupIds():List<String> = (pending.map{it.id}+listOfNotNull(composer.pendingId)).distinct()
     override fun toString()="LocalRecord(redacted)"
@@ -141,6 +142,7 @@ private fun JSONObject.pendingQuickSave(): PendingQuickSave = prepareQuickSave(
 private fun LocalRecord.json()=JSONObject().put("version",1).put("origin",origin).put("token",token?:JSONObject.NULL).put("expires",expiresAt)
     .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked).put("composer",composer.json()).put("history",array(history.map{it.json()})).put("eventPages",array(eventPages.map{it.json()}))
     .put("quickSave",quickSave?.json()?:JSONObject.NULL).put("quickRuns",JSONObject(quickRuns))
+    .put("developmentPending",developmentPending?.offlineJson()?:JSONObject.NULL)
 private fun JSONObject.record():LocalRecord {
     require(getInt("version")==1)
     val pending=getJSONArray("pending").objects().map{it.pending()}
@@ -159,9 +161,10 @@ private fun JSONObject.record():LocalRecord {
         }
     }.orEmpty()
     require(quickRuns.values.distinct().size == quickRuns.size)
+    val developmentPending = optJSONObject("developmentPending")?.readPendingDevelopment()
     return LocalRecord(ControlEndpoint.normalize(getString("origin")),token,getLong("expires"),
         optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history,events,
-        quickSave,quickRuns)
+        quickSave,quickRuns,developmentPending)
 }
 
 /** Single encrypted, atomically replaced record. No pairing code, plaintext token or backup. */

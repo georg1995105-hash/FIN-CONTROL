@@ -146,7 +146,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if (!v.connected || developmentJournal!=instance ||
             snap?.features?.contains("project_development_v1")!=true) {
             developmentCatalog=null;developmentJobs=emptyList()
-            developmentReceipt=null;pendingDevelopment=null
+            developmentReceipt=null
             developmentJournal=instance
         }
         if (!v.connected || quickJournal!=instance || snap?.features?.contains("quick_actions_v1")!=true) {
@@ -164,6 +164,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             updateCandidate=null
             updateChecked=false
         }
+        pendingDevelopment=v.developmentPending?.draft
         val composer=v.composer
         if(snap==null||composer==null){
             chatParent=null;pendingChat=null;missingChatParent=false;eventTaskId=null;historyKind=null
@@ -247,6 +248,12 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             repository.refresh()
             applyLocal(repository.state.value)
             if(!busy&&wasStale&&!stale&&error==oldError)error=null
+            if(selectedProject != null && snapshot?.features?.contains("project_development_v1")==true &&
+                developmentJobs.any{it.state=="queued"||it.state=="running"}) {
+                try{developmentJobs=repository.developmentJobs()}
+                catch(e:CancellationException){throw e}
+                catch(_:Exception){/* keep last valid job list until explicit refresh */}
+            }
         }catch(e:CancellationException){throw e}
         catch(e:Exception){if(!busy||(e is ApiHttpException&&e.status==401))reportError(e,true)}
         finally{refreshing=false}
