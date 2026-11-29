@@ -654,6 +654,7 @@ try:
     node_scrolling('Панель',enabled=True);tap('Панель')
     node_scrolling('Анализ панели',enabled=True);tap('Анализ панели')
     node_scrolling('Сохранить',enabled=True);tap('Сохранить')
+    node('Создать',45,enabled=True)  # Save acknowledgement and modal dismissal precede inspection.
     with server.lock:
         panel_id=next(k for k,v in server.quick_actions.items() if v['title']=='qa_panel')
         assert server.quick_actions[panel_id]['steps']==['panel']
@@ -662,7 +663,7 @@ try:
     node_scrolling('Remnawave 2.8.1.',contains=True)
     node_scrolling('Открыть отчёт',enabled=True);tap('Открыть отчёт')
     node('Отчёт действия');node_scrolling('Нет утверждённой базы',contains=True)
-    node_scrolling('не проверены.',contains=True);screenshot('30-panel-read-evidence')
+    node_scrolling('не проверены.',contains=True);node_scrolling('Правила ссылаются на отсутствующие выходы: 1',contains=True);screenshot('30-panel-read-evidence')
     with server.lock:
         assert len([v for v in server.quick_runs.values() if v['action_id']==panel_id])==1
     node_scrolling('Закрыть отчёт',reverse=True,enabled=True);tap('Закрыть отчёт')
@@ -691,6 +692,23 @@ try:
     node_scrolling('Автопилот: состояние не подтверждено',reverse=True)
     node_scrolling('Сохранённая страница · актуальность не подтверждена')
     screenshot('31-autopilot-offline-journal')
+    with server.lock:server.online=True
+    tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    # A complete long answer must survive actual Compose rendering and cold cache.
+    tap('Чат')
+    if find_node(dump(),'Диалоги') is not None:tap('Чат')
+    node_scrolling('Новый диалог',reverse=True,enabled=True);tap('Новый диалог')
+    node_scrolling('Сообщение',enabled=True);enter('Сообщение','qa_long_answer')
+    node_scrolling('Отправить',enabled=True);tap('Отправить')
+    long_task=wait_task('qa_long_answer')
+    with server.lock:
+        expected='LONG_START '+('я'*6000)+' LONG_END'
+        assert server.tasks[long_task['id']]['result']==expected
+        assert server.tasks[long_task['id']]['parent_id'] is None
+    node_scrolling('LONG_END',contains=True);screenshot('32-complete-long-answer')
+    with server.lock:server.online=False
+    adb('shell','am','force-stop',PKG);start()
+    node_scrolling('LONG_END',contains=True)
     with server.lock:server.online=True
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     with server.lock:server.token=None

@@ -1,6 +1,5 @@
 package pro.veor.phantomcontrol
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -215,6 +214,7 @@ import androidx.compose.ui.unit.dp
         dismissButton={TextButton(onClick={archive=null}) {Text("Отмена")}}) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ChatScreen(state: ControlState, modifier: Modifier,
     onHistory: () -> Unit, onCodex: () -> Unit, onDiagnosis: () -> Unit) {
     val snapshot=state.snapshot
@@ -225,6 +225,7 @@ import androidx.compose.ui.unit.dp
     LaunchedEffect(state.chatDraft) {
         if(editor.text!=state.chatDraft) editor=TextFieldValue(state.chatDraft)
     }
+    val developmentHandoff=prepareDevelopmentHandoff(state.chatDraft,state.chatParent?.title,state.chatParent?.result)
     val known=(snapshot?.tasks.orEmpty()+state.historyPages.flatMap{it.tasks}+state.dialogMessages.flatMap{it.tasks}).distinctBy{it.id}.associateBy{it.id}
     var lastAttempt by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.pendingChat) { state.pendingChat?.let{lastAttempt=it} }
@@ -292,12 +293,12 @@ import androidx.compose.ui.unit.dp
                     "Сохранение черновика…" else "Черновик сохранён",style=MaterialTheme.typography.labelSmall)
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        FlowRow(Modifier.fillMaxWidth()) {
             TextButton(onClick={
-                val handoff=chatHandoffText(state.chatDraft,state.chatParent?.title,state.chatParent?.result,true)
+                val handoff=developmentHandoff.text
                 if(handoff.length<=4000) { state.handoffToDevelopment(handoff);onCodex() }
-            },enabled=editable && chatHandoffText(state.chatDraft,state.chatParent?.title,state.chatParent?.result,true).length in 1..4000) {
-                Text("Передать в Codex")
+            },enabled=editable && developmentHandoff.text.length in 1..4000) {
+                Text(if(!developmentHandoff.reduced)"Передать в Codex" else if(developmentHandoff.draftOnly)"Передать черновик в Codex" else "Передать выдержку в Codex")
             }
             TextButton(onClick={state.chooseExecutor("diagnose","local-readonly");onDiagnosis()},enabled=editable &&
                 snapshot?.capabilities?.any{it.kind=="diagnose" && "local-readonly" in it.models}==true) {

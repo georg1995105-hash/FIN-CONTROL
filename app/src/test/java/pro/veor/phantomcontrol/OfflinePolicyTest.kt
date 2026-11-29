@@ -61,6 +61,14 @@ class OfflinePolicyTest {
         assertEquals(request.model,ComposerState(text).enqueue(request,text,true).texts.chatModel)
         assertEquals("first",DraftTexts().modelFor("chat",listOf("first","second")))
     }
+    @Test fun longAnswersAllowWholeRecordPagesBelowFortyWithoutAcceptingBrokenCursors(){
+        val rows=(1..15).map{Task(UUID.randomUUID().toString(),"chat","succeeded","question","я".repeat(6000),null,request.model)}
+        val page=TaskHistoryPage("chat",null,rows,rows.last().id,true)
+        assertEquals(page,page.validate())
+        assertTrue(runCatching{page.copy(tasks=emptyList()).validate()}.isFailure)
+        assertTrue(runCatching{page.copy(nextBefore=UUID.randomUUID().toString()).validate()}.isFailure)
+        assertTrue(runCatching{page.copy(tasks=rows.dropLast(1)+rows.last().copy(result="x".repeat(MAX_CHAT_ANSWER_CHARS+1))).validate()}.isFailure)
+    }
     @Test fun historyPageRejectsWrongKindCursorAndDuplicates(){
         val rows=(1..40).map{Task(UUID.randomUUID().toString(),"chat","succeeded","old $it","answer",null,request.model)}
         val before=UUID.randomUUID().toString()

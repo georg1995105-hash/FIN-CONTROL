@@ -29,6 +29,7 @@ def advance_tasks(tasks,now,codex_allowed=True):
                 add_event(task,'running')
                 add_event(task,'dispatch_started')
             result='Тестовый ответ' if task['kind']=='chat' else 'Диагностика выполнена без изменений'
+            if task['title']=='qa_long_answer':result='LONG_START '+('я'*6000)+' LONG_END'
             if task['title']=='qa_unrelated':
                 result='**Формат ответа**\n```kotlin\nprintln(42)\n```'
             task.update(state='succeeded',result=result,updated=now)
@@ -344,7 +345,11 @@ class Handler(BaseHTTPRequestHandler):
                         'panel':{'version':'2.8.1','fresh':True,'state':'insufficient_evidence',
                             'counts':{'nodes':6,'connected_nodes':6,'hosts':45,'profiles':8,'inbounds':14},
                             'coverage':dict.fromkeys(('metadata','health','nodes','hosts','profiles'),'verified'),
-                            'findings':[],'config_changes':{'state':'reviewed_baseline_missing','count':None}},
+                            'findings':[{'code':'missing_rule_outbound','count':1,'severity':'degraded'}],
+                            'profile_references':{'scope':'static-profile-references','state':'verified',
+                                'counts':{'profiles':8,'outbounds':32,'routing_rules':76,'balancers':0,'dialer_edges':0,'transport_blocks':14},
+                                'findings':{'missing_rule_outbound':1},'missing':[]},
+                            'config_changes':{'state':'reviewed_baseline_missing','count':None}},
                         'projects':{'projects':self.server.projects},
                         'vpn':{'fresh':True,'state':'unknown',
                                'counts':{'ok':0,'degraded':0,'failed':0,'unknown':1},

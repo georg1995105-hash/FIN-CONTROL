@@ -16,6 +16,28 @@ internal val quickStepNames = mapOf(
     "panel" to "Анализ панели",
 )
 
+internal val panelFindingNames=mapOf(
+    "unsupported_api_version" to "Версия API не поддерживается",
+    "metadata_unavailable_or_invalid" to "Метаданные панели не подтверждены",
+    "runtime_evidence_unavailable" to "Состояние процессов не подтверждено",
+    "panel_disconnected_nodes" to "Ноды не подключены к панели",
+    "node_schema_unavailable" to "Данные нод не подтверждены",
+    "profile_schema_unavailable" to "Данные профилей не подтверждены",
+    "host_schema_unavailable" to "Данные хостов не подтверждены",
+    "nodes_without_registered_profile" to "У нод отсутствует зарегистрированный профиль",
+    "node_inbounds_outside_selected_profile" to "Входы нод не соответствуют профилю",
+    "hosts_without_registered_inbound" to "У хостов отсутствует зарегистрированный вход",
+    "hosts_referencing_missing_nodes" to "Хосты ссылаются на отсутствующие ноды",
+    "configuration_changed_since_review" to "Профили изменены после проверки",
+    "duplicate_outbound_tags" to "Повторяются обозначения выходов",
+    "duplicate_balancer_tags" to "Повторяются обозначения балансировщиков",
+    "missing_rule_outbound" to "Правила ссылаются на отсутствующие выходы",
+    "missing_rule_balancer" to "Правила ссылаются на отсутствующие балансировщики",
+    "missing_balancer_fallback" to "Резервный выход балансировщика отсутствует",
+    "missing_dialer_outbound" to "Каскад ссылается на отсутствующий выход",
+    "dialer_cycles" to "Обнаружены циклы каскадных ссылок",
+)
+
 internal fun canonicalQuickId(value: String): String {
     require(UUID.fromString(value).toString() == value) { "Недопустимый идентификатор." }
     return value
@@ -164,15 +186,24 @@ private fun JSONObject.summary(step: String): String = when (step) {
             else -> "Недостаточно подтверждений"
         }
         val changes=when(getJSONObject("config_changes").getString("state")) {
-            "matches_reviewed_baseline" -> "Конфигурация совпадает с проверенной базой."
-            "changed_since_review" -> "Конфигурация изменилась после проверки."
+            "matches_reviewed_baseline" -> "Профили совпадают с проверенной базой."
+            "changed_since_review" -> "Конфигурация профилей изменилась после проверки."
             else -> "Нет утверждённой базы для сравнения конфигурации."
         }
+        val refs=optJSONObject("profile_references")
+        fun referenceCount(key:String)=refs?.optJSONObject("counts")?.let { if(it.has(key))it.getInt(key).toString() else "неизвестно" }?:"неизвестно"
+        val referenceSummary=if(refs?.optString("state")=="verified")
+            "Ссылки профилей проверены: выходов ${referenceCount("outbounds")}, правил ${referenceCount("routing_rules")}, каскадных связей ${referenceCount("dialer_edges")}. "
+            else "Связи выходов и маршрутов подтверждены не полностью. "
+        val observations=getJSONArray("findings")
+        val details=List(observations.length()){index->observations.getJSONObject(index).let {
+            (panelFindingNames[it.optString("code")]?:"Дополнительное замечание")+": "+it.optInt("count",0).coerceIn(0,1048576)
+        }}.joinToString("; ")
         val verified=listOf("metadata","health","nodes","hosts","profiles").count{coverage.optString(it)=="verified"}
         "Remnawave ${optString("version","неизвестна")}. $freshness. $state. " +
             "Источников: $verified/5. Нод: ${count("nodes")}, подключено к панели: ${count("connected_nodes")}; " +
             "хостов: ${count("hosts")}, профилей: ${count("profiles")}, входов: ${count("inbounds")}. " +
-            "Несоответствий: ${getJSONArray("findings").length()}. $changes " +
+            "Групп замечаний: ${observations.length()}. "+(if(details.isBlank())"" else "$details. ")+referenceSummary+changes+" " +
             "Чтения последовательные. Клиентский VPN-трафик, региональные пути, журналы и действующая конфигурация нод не проверены."
     }
     "health", "vpn", "backups", "store" -> {
@@ -221,7 +252,7 @@ internal fun JSONObject.quickRun(expectedId: String): QuickRunResult {
 
 private val quickRunStates=setOf("succeeded","needs_review","failed","queued","running","paused","cancelled")
 private fun JSONObject.quickAnalysis()=QuickAnalysis(canonicalQuickId(getString("id")),getString("state"),getString("result")).also{
-    require(it.state in quickRunStates && it.result.length<=2000)
+    require(it.state in quickRunStates && it.result.length<=MAX_CHAT_ANSWER_CHARS)
 }
 
 internal fun JSONObject.quickHistory(expectedInstance: String): List<QuickRunHistory> {
