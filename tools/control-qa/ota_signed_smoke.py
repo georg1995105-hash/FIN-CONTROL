@@ -70,6 +70,12 @@ def enter(label,value):
     if b'mInputShown=true' in adb('shell','dumpsys','input_method'):
         adb('shell','input','keyevent','4')
 
+def selected_graphite(root):
+    item=find_node(root,'Графит',actionable=True)
+    if item is not None and 'true' in (item.get('selected'),item.get('checked')):
+        return item
+    return None
+
 def screenshot(name):
     (OUT/(name+'.png')).write_bytes(adb('exec-out','screencap','-p'))
 
@@ -130,6 +136,7 @@ def main(cert,key,older,current,manifest):
         locate('Сеанс активен. Срок действия до 12 часов.',actionable=False,scroll=False)
         tap('Настройки',scroll=False)
         tap('Графит')
+        wait_for(selected_graphite)
         screenshot('01-prior-version-theme')
         tap('Проверить обновления')
         locate('Доступен кандидат 0.1.0-alpha14',actionable=False)
@@ -147,7 +154,7 @@ def main(cert,key,older,current,manifest):
         adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
         tap('Настройки',scroll=False)
         locate('Графит')
-        assert find_node(hierarchy(),'Графит',actionable=True) is not None
+        wait_for(selected_graphite)
         screenshot('04-upgraded-app')
         (OUT/'result.txt').write_text('SIGNED_LAB_OTA_UPGRADE_13_TO_14_PASS; SYSTEM_INSTALLER_CONFIRMED; SETTINGS_PRESERVED\n')
         print((OUT/'result.txt').read_text())
