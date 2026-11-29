@@ -47,6 +47,8 @@ internal fun ProjectsScreen(state: ControlState, wide: Boolean) {
         if (selected != null) RepositoryLinks(selected)
     }, end = {
         if (selected != null) {
+            if (state.snapshot?.features?.contains("project_development_v1") == true)
+                DevelopmentSection(state, selected, canRequest)
             DecisionHistory(state, canRequest) { editing = true }
         }
     })
@@ -137,4 +139,93 @@ private fun DecisionEditor(state: ControlState, project: Project, canRequest: Bo
         },
         dismissButton = { TextButton(onClick = onClose, enabled = !state.busy) { Text("Отмена") } },
     )
+}
+
+
+@Composable
+private fun DevelopmentSection(state: ControlState, project: Project, canRequest: Boolean) {
+    val registered = state.developmentCatalog?.projects?.firstOrNull { it.id == project.id }
+    val profiles = state.snapshot?.capabilities.orEmpty()
+        .filter { it.kind == "chat" }.flatMap { it.models }
+        .filter { it.startsWith("codex:") }.distinct()
+    var request by rememberSaveable(project.id) { mutableStateOf("") }
+    var selectedPaths by androidx.compose.runtime.remember(project.id) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    var advanced by rememberSaveable(project.id) { mutableStateOf(false) }
+    var profile by rememberSaveable(project.id) { mutableStateOf("") }
+    var profileMenu by rememberSaveable(project.id) { mutableStateOf(false) }
+    LaunchedEffect(registered?.base) {
+        val available=registered?.paths.orEmpty()
+        selectedPaths=selectedPaths.filter { it in available }.ifEmpty { available.take(2) }
+    }
+    LaunchedEffect(profiles) {
+        if (profile !in profiles) profile=profiles.firstOrNull().orEmpty()
+    }
+    ControlCard("Самостоятельная разработка", "Поручение выполняется сервером независимо от открытого приложения") {
+        if (registered?.base == null) {
+            Text("Для этого проекта исполнитель пока не зарегистрирован.")
+        } else {
+            OutlinedTextField(request, { if (it.length <= 900) request = it }, Modifier.fillMaxWidth(),
+                label = { Text("Что необходимо разработать или исправить") }, minLines = 3, maxLines = 5)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { profileMenu = true }, enabled = canRequest && profiles.isNotEmpty()) {
+                    Text(if (profile.isEmpty()) "Выбрать Codex" else profile.substringAfter("codex:"))
+                }
+                DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
+                    profiles.forEach { choice ->
+                        DropdownMenuItem(text = { Text(choice.substringAfter("codex:")) },
+                            onClick = { profile = choice; profileMenu = false })
+                    }
+                }
+                TextButton(onClick = { advanced = !advanced }, enabled = canRequest) {
+                    Text(if (advanced) "Скрыть файлы" else "Область изменений")
+                }
+            }
+            if (advanced) {
+                Text("Разрешённые файлы", style = MaterialTheme.typography.labelMedium)
+                registered.paths.forEach { path ->
+                    val selected = path in selectedPaths
+                    FilterChip(selected = selected,
+                        onClick = {
+                            selectedPaths = if (selected) selectedPaths - path
+                                else if (selectedPaths.size < 6) selectedPaths + path else selectedPaths
+                        }, label = { Text(path.substringAfterLast('/')) }, enabled = canRequest)
+                }
+            }
+            Button(onClick = { state.submitDevelopment(project.id, profile, request, selectedPaths) },
+                enabled = canRequest && profile.isNotBlank() && request.isNotBlank() &&
+                    selectedPaths.isNotEmpty() && selectedPaths.size <= 6) {
+                Text("Поручить разработку")
+            }
+            state.developmentReceipt?.let { receipt ->
+                if (state.developmentJobs.any { it.id == receipt.id }) {
+                    Text("Поручение зарегистрировано: " + developmentLabel(receipt.state),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        TextButton(onClick = state::refreshDevelopment, enabled = canRequest) {
+            Text("Обновить ход разработки")
+        }
+        state.developmentJobs.take(6).forEach { job ->
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                    Text(developmentLabel(job.state), style=MaterialTheme.typography.titleSmall)
+                    job.commit?.let { Text("Git: " + it.take(12), style=MaterialTheme.typography.bodySmall) }
+                    Text(job.id.take(8), color=MaterialTheme.colorScheme.onSurfaceVariant,
+                        style=MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+private fun developmentLabel(state: String) = when (state) {
+    "queued" -> "В очереди"
+    "running" -> "Codex готовит изменения"
+    "prepared" -> "Изменения подготовлены — проверка и публикация ещё не выполнены"
+    "failed" -> "Не удалось подготовить изменения"
+    else -> "Требуется проверка результата"
 }

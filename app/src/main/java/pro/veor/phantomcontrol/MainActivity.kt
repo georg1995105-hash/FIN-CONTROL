@@ -102,6 +102,11 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var syncWarning by mutableStateOf(false);private set
     var projects by mutableStateOf<List<Project>>(emptyList());private set
     var selectedProject by mutableStateOf<Project?>(null);private set
+    var developmentCatalog by mutableStateOf<DevelopmentCatalog?>(null);private set
+    var developmentJobs by mutableStateOf<List<DevelopmentJob>>(emptyList());private set
+    var developmentReceipt by mutableStateOf<DevelopmentReceipt?>(null);private set
+    private var pendingDevelopment:DevelopmentRequest?=null
+    private var developmentJournal:String?=null
     var projectPage by mutableStateOf<ProjectPage?>(null);private set
     var projectDecisionSaved by mutableIntStateOf(0);private set
     var updateCandidate by mutableStateOf<AppUpdate?>(null);private set
@@ -137,6 +142,12 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(!v.connected || projectJournal!=instance || snap?.features?.contains("project_memory_v1")!=true) {
             projects=emptyList();selectedProject=null;projectPage=null;pendingDecision=null
             projectJournal=instance
+        }
+        if (!v.connected || developmentJournal!=instance ||
+            snap?.features?.contains("project_development_v1")!=true) {
+            developmentCatalog=null;developmentJobs=emptyList()
+            developmentReceipt=null;pendingDevelopment=null
+            developmentJournal=instance
         }
         if (!v.connected || quickJournal!=instance || snap?.features?.contains("quick_actions_v1")!=true) {
             quickCatalog=null;quickHistory=emptyList();quickResult=null
@@ -287,7 +298,13 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(busy || !connected || stale || project !in projects)return
         selectedProject=project
         projectPage=null
-        loadProjectPage(null)
+        runWork {
+            projectPage=repository.projectHistory(project.id,null)
+            if(snapshot?.features?.contains("project_development_v1")==true) {
+                developmentCatalog=repository.developmentCatalog()
+                developmentJobs=repository.developmentJobs()
+            }
+        }
     }
     fun loadProjectPage(before:Long?) {
         val project=selectedProject ?: return
@@ -303,6 +320,37 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             pendingDecision=null
             projectDecisionSaved++
             projectPage=repository.projectHistory(draft.projectId,null)
+        }
+    }
+    fun refreshDevelopment() {
+        if(busy || !connected || stale ||
+            snapshot?.features?.contains("project_development_v1")!=true)return
+        runWork {
+            developmentCatalog=repository.developmentCatalog()
+            developmentJobs=repository.developmentJobs()
+        }
+    }
+    fun submitDevelopment(project: String, profile: String, prompt: String, paths: List<String>) {
+        val registered=developmentCatalog?.projects?.firstOrNull{it.id==project} ?: return
+        val base=registered.base ?: return
+        if(busy || !connected || stale ||
+            snapshot?.features?.contains("project_development_v1")!=true ||
+            paths.isEmpty() || !registered.paths.containsAll(paths))return
+        val text=prompt.trim()
+        val previous=pendingDevelopment?.takeIf {
+            it.project==project && it.base==base && it.profile==profile &&
+                it.prompt==text && it.paths==paths
+        }
+        val request=previous ?: DevelopmentRequest(UUID.randomUUID().toString(),
+            project,base,profile,text,paths)
+        try{request.validate()}catch(_:Exception){return}
+        pendingDevelopment=request
+        runWork {
+            developmentReceipt=repository.submitDevelopment(request)
+            pendingDevelopment=null
+            try{developmentJobs=repository.developmentJobs()}
+            catch(e:CancellationException){throw e}
+            catch(_:Exception){error="Поручение принято. Список задач обновить не удалось."}
         }
     }
     fun loadQuickActions() {
