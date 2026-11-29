@@ -53,3 +53,11 @@ python3 -B tools/verify_phantom_control_release.py candidate.apk \
 ```
 
 The check returns the verified package, version, signer, APK digest and native ABI list. An empty ABI list means the APK declares no native libraries. The release record requires the independently provisioned signing identity and a verified candidate. [Android APK signing](https://developer.android.com/tools/apksigner)
+
+## FULL continuation: code33 (source candidate, not release)
+
+The four-tab navigation now has a durable encrypted copy bound to journal identity. The code32 phone/tablet UI scenario exposed a cold process restart returning to Home because Activity saveable state alone was insufficient. The next device run verifies restoration to the indexed dialog view, selected conversation, editor and pending request. Rename replay after a lost reply passed in code32; its complete UI run did not pass and is not acceptance for this candidate.
+
+The version 3 quick catalog retains scoped descriptions, modes and the selected subscription profile, synchronizes revision-checked server order/icons, and permits up to 64 actions/all seven registered read steps. Existing v2 servers retain their previous request contract. The currently registered operations grant read access only; the execute mode grants no infrastructure repair authority. Optional analysis uses the existing server task queue and its quota policy. A pending launch preserves both request ID and original action revision; catalog edits cannot silently retarget its retry. Ordinary checks do not call a model.
+
+Action forms, catalog/history and four recent typed reports share the existing encrypted store and are hidden on revocation/journal lock. A successful create clears its durable editor with the acknowledged outbox entry; failed acknowledgements retain the same intent. Result lookup reads an existing run, including after definition deletion, and cannot start a model. Home previews stay compact and the full report opens on request. Synthetic HTTPS device coverage now includes negotiated scoped analysis and an offline report after process death; actual device acceptance remains pending CI. No production deployment, managed repair, official release or OTA publication is claimed.

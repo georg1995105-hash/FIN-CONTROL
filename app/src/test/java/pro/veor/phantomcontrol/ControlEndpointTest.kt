@@ -35,7 +35,7 @@ class ControlEndpointTest {
     @Test fun quickActionRoutesAreExactAndPreserveDedicatedPrefix(){
         val origin="https://example.test/phantom-control/"
         val allowed=listOf("/v1/actions", "/v1/actions/save", "/v1/actions/delete",
-            "/v1/actions/run", "/v1/actions/history")
+            "/v1/actions/run", "/v1/actions/history", "/v1/actions/layout", "/v1/actions/result")
         allowed.forEach{ path ->
             assertEquals("https://example.test/phantom-control"+path,
                 ControlEndpoint.url(origin,path).toString())

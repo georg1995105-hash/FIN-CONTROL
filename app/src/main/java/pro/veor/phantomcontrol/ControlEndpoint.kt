@@ -26,7 +26,7 @@ object ControlEndpoint {
             "/v1/projects/development", "/v1/projects/development/jobs",
             "/v1/updates/manifest", "/v1/updates/apk",
             "/v1/actions", "/v1/actions/save", "/v1/actions/delete",
-            "/v1/actions/run", "/v1/actions/history"))
+            "/v1/actions/run", "/v1/actions/history", "/v1/actions/layout", "/v1/actions/result"))
         return URI(normalize(origin) + path).toURL()
     }
 }

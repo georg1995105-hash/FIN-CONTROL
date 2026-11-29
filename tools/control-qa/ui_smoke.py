@@ -271,14 +271,13 @@ try:
         assert len(server.quick_actions)==1
         assert len(server.quick_save_ids)==1
     # The server saved the definition and the app did not receive its reply.
-    # Relaunch a new process, re-enter the same inputs, and retry the operation.
+    # Relaunch a new process, verify the durable editor, and retry the same intent.
     adb('shell','am','force-stop',PKG);start()
     if find_node(dump(),'Новое быстрое действие') is not None:
         tap('Отмена')
     section('Быстрые действия')
     tap('Создать')
-    enter('Название','qa_health')
-    tap('Состояние сервисов')
+    node('qa_health')  # Name and selected operation survive process death.
     with server.lock:
         server.fail_catalog_after_save_once=True
     tap('Сохранить')
@@ -492,6 +491,11 @@ try:
     with server.lock:
         assert len(server.dialog_changes)==1
         assert len(server.dialog_change_ids)==2 and len(set(server.dialog_change_ids))==1
+    node_scrolling('Поиск по диалогам',reverse=True,enabled=True);tap('Поиск по диалогам')
+    wait_editor('qa_unrelated');adb('shell','input','keyevent','KEYCODE_MOVE_END')
+    adb('shell','input','keyevent',*(['KEYCODE_DEL']*len('qa_unrelated')))
+    adb('shell','input','text','qa_dialog_named');wait_editor('qa_dialog_named');adb('shell','input','keyevent','4')
+    tap('Найти диалоги');node_scrolling('qa_dialog_named')
     node_scrolling('Сообщения диалога',enabled=True);tap('Сообщения диалога')
     node_scrolling('qa_unrelated');screenshot('27-dialog-metadata')
     adb('shell','am','force-stop',PKG);start()
@@ -604,6 +608,38 @@ try:
     tap('Закрыть')
     with server.lock:server.online=True
     tap('Главная')
+    # Upgrade the negotiated catalog without replacing the working v2 contract.
+    with server.lock:server.advanced_quick=True
+    tap('Обновить');section('Быстрые действия');tap('Обновить список')
+    node_scrolling('Создать',reverse=True,enabled=True);tap('Создать')
+    enter('Название','qa_scope');enter('Что нужно сделать','Explain_VPN_evidence')
+    node_scrolling('VPN',enabled=True);tap('VPN')
+    node_scrolling('Интеллектуальный анализ',enabled=True);tap('Интеллектуальный анализ')
+    node_scrolling('codex:fixture-01/ultra',enabled=True);tap('codex:fixture-01/ultra')
+    node_scrolling('Проверка VPN',enabled=True);tap('Проверка VPN')
+    node_scrolling('Сохранить',enabled=True);tap('Сохранить')
+    node_scrolling('qa_scope',reverse=True)
+    with server.lock:
+        scoped_id=next(k for k,v in server.quick_actions.items() if v['title']=='qa_scope')
+        assert server.quick_actions[scoped_id]['settings']['scope']=='vpn'
+        assert server.quick_actions[scoped_id]['settings']['mode']=='analysis'
+    node_scrolling('Выполнить',enabled=True);tap('Выполнить')
+    node_scrolling('Codex · анализ: Завершено',max_swipes=8)
+    with server.lock:
+        scoped_runs=[(k,v) for k,v in server.quick_runs.items() if v['action_id']==scoped_id]
+        assert len(scoped_runs)==1
+        scoped_run_id=scoped_runs[0][0]
+        assert len([t for t in server.tasks.values() if t['title']=='Анализ: qa_scope'])==1
+    screenshot('28-scoped-quick-analysis')
+    node_scrolling('Открыть результат',enabled=True);tap('Открыть результат')
+    node('Отчёт действия');node('Тестовый ответ');tap('Закрыть отчёт')
+    with server.lock:server.online=False
+    adb('shell','am','force-stop',PKG);start()
+    node_scrolling('qa_scope',reverse=True)
+    node_scrolling('Открыть результат',enabled=True);tap('Открыть результат')
+    node('Отчёт действия');node('Тестовый ответ');screenshot('29-offline-quick-report');tap('Закрыть отчёт')
+    with server.lock:server.online=True
+    tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     with server.lock:server.token=None
     tap('Обновить')
     node('Сеанс истёк или отозван. Подключитесь снова.')

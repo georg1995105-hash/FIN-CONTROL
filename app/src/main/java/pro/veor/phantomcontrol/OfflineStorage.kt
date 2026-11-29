@@ -35,11 +35,13 @@ internal data class DevelopmentDraft(val text:String="",val profile:String?=null
 }
 internal data class DraftTexts(val task:String="",val chat:String="",val taskKind:String?=null,
     val taskModel:String?=null,val chatModel:String?=null,
-    val development:Map<String,DevelopmentDraft> = emptyMap(),val codexHandoff:String="") {
+    val development:Map<String,DevelopmentDraft> = emptyMap(),val codexHandoff:String="",val quickEditor:QuickEditorDraft=QuickEditorDraft(),
+    val navigation:String="") {
     init {
         require(task.length<=4000&&chat.length<=4000)
         require(listOfNotNull(taskKind,taskModel,chatModel).all{it.length in 1..200})
         require(development.size<=12 && development.keys.all{Regex("[a-z][a-z0-9-]{0,39}").matches(it)} && codexHandoff.length<=4000)
+        require(navigation.length<=512)
     }
     fun withChoice(kind:String,model:String)=if(kind=="chat")copy(chatModel=model) else copy(taskKind=kind,taskModel=model)
     /** A removed configured model remains selected but unavailable, never silently replaced. */
@@ -71,9 +73,11 @@ internal data class ComposerState(val texts:DraftTexts=DraftTexts(),val parentId
 internal data class LocalRecord(
     val origin:String,val token:String?,val expiresAt:Long,val snapshot:Snapshot?,
     val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState(),val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList(),
-    val quickSave: PendingQuickSave? = null, val quickRuns: Map<String,String> = emptyMap(),
+    val quickSave: PendingQuickSave? = null, val quickRuns: Map<String,PendingQuickRun> = emptyMap(),
     val developmentPending: PendingDevelopment? = null,
     val dialogPage: DialogPage? = null, val dialogMessages: List<DialogMessages> = emptyList(),
+    val quickCatalog:QuickCatalog?=null,val quickHistory:List<QuickRunHistory> = emptyList(),
+    val quickResults:List<QuickRunResult> = emptyList(),
 ) {
     fun lookupIds():List<String> = (pending.map{it.id}+listOfNotNull(composer.pendingId)).distinct()
     override fun toString()="LocalRecord(redacted)"
@@ -133,6 +137,8 @@ private fun ComposerState.json()=JSONObject().put("task",texts.task).put("chat",
         texts.development.forEach{(id,draft)->put(id,JSONObject().put("text",draft.text)
             .put("profile",draft.profile?:JSONObject.NULL).put("paths",JSONArray(draft.paths)))}
     })
+    .put("quickEditor",texts.quickEditor.json())
+    .put("navigation",texts.navigation)
 private fun JSONObject.developmentDrafts():Map<String,DevelopmentDraft> {
     val data=optJSONObject("development")?:return emptyMap()
     require(data.length()<=12)
@@ -140,7 +146,7 @@ private fun JSONObject.developmentDrafts():Map<String,DevelopmentDraft> {
         DevelopmentDraft(it.getString("text"),it.optional("profile"),it.getJSONArray("paths").strings())
     }}
 }
-private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat"),optional("taskKind"),optional("taskModel"),optional("chatModel"),developmentDrafts(),optString("codexHandoff")),optional("parent"),optional("pending")).also{
+private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat"),optional("taskKind"),optional("taskModel"),optional("chatModel"),developmentDrafts(),optString("codexHandoff"),optJSONObject("quickEditor")?.quickEditor()?:QuickEditorDraft(),optString("navigation")),optional("parent"),optional("pending")).also{
     for(id in listOfNotNull(it.parentId,it.pendingId))require(UUID.fromString(id).toString()==id)
 }
 private fun Task.historyJson()=JSONObject().put("id",id).put("kind",kind).put("state",state).put("title",title).put("result",result)
@@ -156,16 +162,22 @@ private fun JSONObject.cachedEvents()=CachedTaskEvents(getLong("after"),TaskEven
     getJSONArray("events").objects().map{TaskEvent(it.getLong("seq"),it.getString("state"),it.getDouble("at"))},
     getLong("next"),getBoolean("more"))).validate()
 private fun PendingQuickSave.json() = JSONObject().put("id", id).put("title", title).put("steps", JSONArray(steps))
+    .put("settings",settings?.json()?:JSONObject.NULL)
 private fun JSONObject.pendingQuickSave(): PendingQuickSave = prepareQuickSave(
-    null, getString("title"), getJSONArray("steps").strings(), quickStepNames.keys,
+    null, getString("title"), getJSONArray("steps").strings(), quickStepNames.keys,optJSONObject("settings")?.quickSettings(),
 ) { getString("id") }
 
 private fun LocalRecord.json()=JSONObject().put("version",1).put("origin",origin).put("token",token?:JSONObject.NULL).put("expires",expiresAt)
     .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked).put("composer",composer.json()).put("history",array(history.map{it.json()})).put("eventPages",array(eventPages.map{it.json()}))
-    .put("quickSave",quickSave?.json()?:JSONObject.NULL).put("quickRuns",JSONObject(quickRuns))
+    .put("quickSave",quickSave?.json()?:JSONObject.NULL).put("quickRuns",JSONObject().apply {
+        quickRuns.forEach{(action,attempt)->put(action,JSONObject().put("id",attempt.id).put("revision",attempt.revision?:JSONObject.NULL))}
+    })
     .put("developmentPending",developmentPending?.offlineJson()?:JSONObject.NULL)
     .put("dialogPage",dialogPage?.offlineJson()?:JSONObject.NULL)
     .put("dialogMessages",array(dialogMessages.map{it.offlineJson()}))
+    .put("quickCatalog",quickCatalog?.json()?:JSONObject.NULL)
+    .put("quickHistory",snapshot?.instanceId?.let{quickHistory.quickJson(it)}?:JSONObject.NULL)
+    .put("quickResults",array(quickResults.map{it.offlineJson()}))
 private fun JSONObject.record():LocalRecord {
     require(getInt("version")==1)
     val pending=getJSONArray("pending").objects().map{it.pending()}
@@ -178,21 +190,29 @@ private fun JSONObject.record():LocalRecord {
     require(events.size<=EVENT_CACHE_LIMIT&&events.distinctBy{it.page.id}.size==events.size)
     val quickSave=optJSONObject("quickSave")?.pendingQuickSave()
     val quickRuns=optJSONObject("quickRuns")?.let { commands ->
-        require(commands.length() <= 12)
+        require(commands.length() <= 64)
         commands.keys().asSequence().associate { id ->
-            canonicalQuickId(id) to canonicalQuickId(commands.getString(id))
+            val value=commands.optJSONObject(id)
+            val attempt=if(value==null)PendingQuickRun(canonicalQuickId(commands.getString(id)))
+                else PendingQuickRun(canonicalQuickId(value.getString("id")),if(value.isNull("revision"))null else value.getLong("revision").also{require(it>=0)})
+            canonicalQuickId(id) to attempt
         }
     }.orEmpty()
-    require(quickRuns.values.distinct().size == quickRuns.size)
+    require(quickRuns.values.distinctBy{it.id}.size == quickRuns.size)
     val developmentPending = optJSONObject("developmentPending")?.readPendingDevelopment()
     val dialogPage=optJSONObject("dialogPage")?.let {
         it.readDialogPage(it.getString("query"),it.optional("before"))
     }
     val dialogMessages=optJSONArray("dialogMessages")?.objects()?.map{it.readDialogMessages(it.optional("before"))}.orEmpty()
     require(dialogMessages.size<=4 && dialogMessages.distinctBy{it.rootId}.size==dialogMessages.size)
+    val snapshot=optJSONObject("snapshot")?.snapshot()
+    val quickCatalog=optJSONObject("quickCatalog")?.quickCatalog(requireNotNull(snapshot?.instanceId))
+    val quickHistory=optJSONObject("quickHistory")?.quickHistory(requireNotNull(snapshot?.instanceId)).orEmpty()
+    val quickResults=optJSONArray("quickResults")?.objects()?.map{it.cachedQuickResult()}.orEmpty()
+    require(quickResults.size<=4 && quickResults.distinctBy{it.id}.size==quickResults.size)
     return LocalRecord(ControlEndpoint.normalize(getString("origin")),token,getLong("expires"),
-        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history,events,
-        quickSave,quickRuns,developmentPending,dialogPage,dialogMessages)
+        snapshot,pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history,events,
+        quickSave,quickRuns,developmentPending,dialogPage,dialogMessages,quickCatalog,quickHistory,quickResults)
 }
 
 /** Single encrypted, atomically replaced record. No pairing code, plaintext token or backup. */

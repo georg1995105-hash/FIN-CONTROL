@@ -20,8 +20,24 @@ internal fun canonicalQuickId(value: String): String {
     return value
 }
 
-internal data class QuickDefinition(val id: String, val title: String, val steps: List<String>, val revision: Long? = null)
-internal val quickShortcutIcons = mapOf("check" to "Проверка", "list" to "Список", "project" to "Проект")
+internal val quickModes=mapOf("no_ai" to "Без ИИ","automatic" to "По необходимости",
+    "analysis" to "Интеллектуальный анализ","execute" to "Разрешённое выполнение")
+internal val quickScopes=mapOf("control" to "CONTROL","vpn" to "VPN","backups" to "Бэкапы",
+    "store" to "Магазин","projects" to "Проекты")
+internal data class QuickSettings(val description:String="",val icon:String="check",val mode:String="no_ai",
+    val scope:String="control",val profile:String?=null) {
+    fun validate(requireProfile:Boolean=true):QuickSettings {
+        require(description.length<=4000 && description.toByteArray(Charsets.UTF_8).size<=8192 &&
+            description.none{it.isISOControl() && it !in "\n\r\t"} && icon in quickShortcutIcons &&
+            mode in quickModes && scope in quickScopes && (profile==null || profile.length in 1..200 && profile.startsWith("codex:")))
+        require(!requireProfile || mode!="analysis" || profile!=null)
+        return this
+    }
+}
+internal data class QuickDefinition(val id: String, val title: String, val steps: List<String>,
+    val revision: Long? = null,val settings:QuickSettings?=null)
+internal val quickShortcutIcons = mapOf("check" to "Проверка", "list" to "Список", "project" to "Проект",
+    "shield" to "Защита","server" to "Сервер","store" to "Магазин","backup" to "Бэкапы")
 
 internal fun orderedQuickDefinitions(definitions: List<QuickDefinition>, order: List<String>): List<QuickDefinition> {
     val positions = order.withIndex().associate { it.value to it.index }
@@ -32,16 +48,69 @@ internal data class QuickCatalog(
     val available: List<String>,
     val actions: List<QuickDefinition>,
     val canEdit: Boolean = false,
+    val version:Int=2,val maxActions:Int=12,val maxSteps:Int=4,val order:List<String> = emptyList(),
+    val layoutRevision:Long?=null,val analysisProfiles:List<String> = emptyList(),val scopes:Map<String,Set<String>> = emptyMap(),
 )
 internal data class QuickReport(val step: String, val state: String, val description: String)
-internal data class QuickRunResult(val id: String, val state: String, val replayed: Boolean, val reports: List<QuickReport>)
-internal data class QuickRunHistory(val id: String, val actionId: String, val state: String)
+internal data class QuickAnalysis(val id:String,val state:String,val result:String)
+internal data class QuickRunResult(val id: String, val state: String, val replayed: Boolean,
+    val reports: List<QuickReport>,val analysis:QuickAnalysis?=null,val analysisStatus:String="not_requested")
+internal data class QuickRunHistory(val id: String, val actionId: String, val state: String,val analysis:QuickAnalysis?=null)
+internal data class PendingQuickRun(val id:String,val revision:Long?=null) {
+    init {canonicalQuickId(id);require(revision==null || revision>=0)}
+}
+internal fun prepareQuickRun(previous:PendingQuickRun?,revision:Long?,newId:()->String={UUID.randomUUID().toString()})=
+    previous?:PendingQuickRun(newId(),revision)
+internal data class QuickEditorDraft(val open:Boolean=false,val title:String="",val steps:List<String> = emptyList(),
+    val settings:QuickSettings=QuickSettings(),val editingId:String?=null,val revision:Long?=null) {
+    init {
+        require(title.length<=80 && steps.size<=quickStepNames.size && steps.distinct().size==steps.size && steps.all{it in quickStepNames})
+        settings.validate(false);editingId?.let(::canonicalQuickId);require(revision==null || revision>=0)
+    }
+}
+
+internal fun QuickSettings.json()=JSONObject().put("description",description).put("icon",icon)
+    .put("mode",mode).put("scope",scope).put("profile",profile?:JSONObject.NULL)
+internal fun JSONObject.quickSettings(requireProfile:Boolean=true)=QuickSettings(getString("description"),getString("icon"),getString("mode"),
+    getString("scope"),if(isNull("profile"))null else getString("profile")).validate(requireProfile)
+internal fun QuickEditorDraft.json()=JSONObject().put("open",open).put("title",title).put("steps",JSONArray(steps))
+    .put("settings",settings.json()).put("editing_id",editingId?:JSONObject.NULL).put("revision",revision?:JSONObject.NULL)
+internal fun JSONObject.quickEditor()=QuickEditorDraft(getBoolean("open"),getString("title"),
+    getJSONArray("steps").let{a->List(a.length()){a.getString(it)}},getJSONObject("settings").quickSettings(false),
+    if(isNull("editing_id"))null else getString("editing_id"),if(isNull("revision"))null else getLong("revision"))
+
+internal fun QuickCatalog.json()=JSONObject().put("instance_id",instanceId).put("schema_version",version)
+    .put("edit_supported",canEdit).put("steps",JSONArray(available.map{JSONObject().put("id",it).put("title",quickStepNames.getValue(it))}))
+    .put("actions",JSONArray(actions.map{action->JSONObject().put("id",action.id).put("title",action.title).put("steps",JSONArray(action.steps))
+        .apply{action.revision?.let{put("revision",it)};action.settings?.let{put("settings",it.json())}}))
+    .put("limits",JSONObject().put("actions",maxActions).put("steps",maxSteps))
+    .put("order",JSONArray(order)).put("layout_revision",layoutRevision?:JSONObject.NULL)
+    .put("analysis_profiles",JSONArray(analysisProfiles)).put("scopes",JSONObject().apply{scopes.forEach{(name,steps)->put(name,JSONArray(steps.toList()))}})
+internal fun List<QuickRunHistory>.quickJson(instance:String)=JSONObject().put("instance_id",instance)
+    .put("runs",JSONArray(map{run->JSONObject().put("id",run.id).put("action_id",run.actionId).put("state",run.state)
+        .put("analysis",run.analysis?.let{JSONObject().put("id",it.id).put("state",it.state).put("result",it.result)}?:JSONObject.NULL)}))
+internal fun QuickRunResult.offlineJson()=JSONObject().put("id",id).put("state",state).put("replayed",replayed)
+    .put("reports",JSONArray(reports.map{JSONObject().put("step",it.step).put("state",it.state).put("description",it.description)}))
+    .put("analysis_status",analysisStatus).put("analysis",analysis?.let{JSONObject().put("id",it.id).put("state",it.state).put("result",it.result)}?:JSONObject.NULL)
+internal fun JSONObject.cachedQuickResult():QuickRunResult {
+    val reports=getJSONArray("reports").let{a->List(a.length()){i->a.getJSONObject(i).let{
+        QuickReport(it.getString("step"),it.getString("state"),it.getString("description"))
+    }}}
+    require(reports.size<=quickStepNames.size && reports.distinctBy{it.step}.size==reports.size && reports.all{
+        it.step in quickStepNames && it.state in setOf("succeeded","needs_review") && it.description.length<=12000
+    })
+    return QuickRunResult(canonicalQuickId(getString("id")),getString("state"),getBoolean("replayed"),reports,
+        optJSONObject("analysis")?.quickAnalysis(),optString("analysis_status","not_requested")).also{require(it.state in quickRunStates)}
+}
 
 private fun objects(array: JSONArray): List<JSONObject> =
     (0 until array.length()).map { array.getJSONObject(it) }
 
 internal fun JSONObject.quickCatalog(expectedInstance: String): QuickCatalog {
     require(canonicalQuickId(getString("instance_id")) == expectedInstance)
+    val version=optInt("schema_version",2);require(version in 2..3)
+    val maxActions=if(version==3)getJSONObject("limits").getInt("actions").also{require(it in 1..64)} else 12
+    val maxSteps=if(version==3)getJSONObject("limits").getInt("steps").also{require(it in 1..quickStepNames.size)} else 4
     val steps = objects(getJSONArray("steps")).map {
         val step = it.getString("id")
         require(step in quickStepNames && it.getString("title").isNotBlank())
@@ -53,13 +122,22 @@ internal fun JSONObject.quickCatalog(expectedInstance: String): QuickCatalog {
         val title = it.getString("title")
         require(title.length in 1..80 && title.isNotBlank())
         val entries = it.getJSONArray("steps").let { arr -> (0 until arr.length()).map(arr::getString) }
-        require(entries.isNotEmpty() && entries.size <= 4 && entries.distinct().size == entries.size &&
-                entries.all { s -> s in steps })
+        require(entries.isNotEmpty() && entries.size <= maxSteps && entries.distinct().size == entries.size &&
+                entries.all { s -> s in (if(version==3)quickStepNames.keys else steps) })
         val revision = if (it.has("revision")) it.getLong("revision").also { value -> require(value >= 0) } else null
-        QuickDefinition(id, title, entries, revision)
+        QuickDefinition(id, title, entries, revision,if(version==3)it.getJSONObject("settings").quickSettings() else null)
     }
-    require(actions.size <= 12 && actions.distinctBy { it.id }.size == actions.size)
-    return QuickCatalog(expectedInstance, steps, actions, optBoolean("edit_supported", false))
+    require(actions.size <= maxActions && actions.distinctBy { it.id }.size == actions.size)
+    val order=if(version==3)getJSONArray("order").let { a -> List(a.length()){canonicalQuickId(a.getString(it))} } else emptyList()
+    val revision=if(version==3)getLong("layout_revision").also{require(it>=0)} else null
+    val profiles=if(version==3)getJSONArray("analysis_profiles").let { a -> List(a.length()){a.getString(it)} } else emptyList()
+    val scopes=if(version==3)getJSONObject("scopes").let { obj -> obj.keys().asSequence().associate { name ->
+        require(name in quickScopes)
+        name to obj.getJSONArray(name).let { a -> List(a.length()){a.getString(it)}.toSet().also{keys->require(keys.all{it in quickStepNames})} }
+    } } else emptyMap()
+    require(order.distinct().size==order.size && (version<3 || order.toSet()==actions.map{it.id}.toSet()))
+    require(profiles.size<=200 && profiles.distinct().size==profiles.size && profiles.all{it.startsWith("codex:") && it.length<=200})
+    return QuickCatalog(expectedInstance, steps, actions, optBoolean("edit_supported", false),version,maxActions,maxSteps,order,revision,profiles,scopes)
 }
 
 private fun JSONObject.summary(step: String): String = when (step) {
@@ -93,7 +171,7 @@ private fun JSONObject.summary(step: String): String = when (step) {
 internal fun JSONObject.quickRun(expectedId: String): QuickRunResult {
     require(canonicalQuickId(getString("id")) == expectedId)
     val state = getString("state")
-    require(state in setOf("succeeded", "needs_review", "failed"))
+    require(state in quickRunStates)
     val reports = objects(getJSONArray("report")).map {
         val step = it.getString("step")
         val outcome = it.getString("state")
@@ -102,16 +180,22 @@ internal fun JSONObject.quickRun(expectedId: String): QuickRunResult {
             it.getJSONObject("data").summary(step)
         } else "Не удалось получить подтверждённые данные. Изменения не выполнялись.")
     }
-    require(reports.size <= 4 && reports.distinctBy { it.step }.size == reports.size)
-    return QuickRunResult(expectedId, state, getBoolean("replayed"), reports)
+    require(reports.size <= quickStepNames.size && reports.distinctBy { it.step }.size == reports.size)
+    return QuickRunResult(expectedId, state, getBoolean("replayed"), reports,optJSONObject("analysis")?.quickAnalysis(),
+        optString("analysis_status","not_requested").also{require(it in setOf("not_requested","not_needed","unavailable","requested","unconfirmed"))})
+}
+
+private val quickRunStates=setOf("succeeded","needs_review","failed","queued","running","paused","cancelled")
+private fun JSONObject.quickAnalysis()=QuickAnalysis(canonicalQuickId(getString("id")),getString("state"),getString("result")).also{
+    require(it.state in quickRunStates && it.result.length<=2000)
 }
 
 internal fun JSONObject.quickHistory(expectedInstance: String): List<QuickRunHistory> {
     require(canonicalQuickId(getString("instance_id")) == expectedInstance)
     val runs = objects(getJSONArray("runs")).map {
         val state = it.getString("state")
-        require(state in setOf("succeeded", "failed", "needs_review"))
-        QuickRunHistory(canonicalQuickId(it.getString("id")), canonicalQuickId(it.getString("action_id")), state)
+        require(state in quickRunStates)
+        QuickRunHistory(canonicalQuickId(it.getString("id")), canonicalQuickId(it.getString("action_id")), state,it.optJSONObject("analysis")?.quickAnalysis())
     }
     require(runs.size <= 40 && runs.distinctBy { it.id }.size == runs.size)
     return runs

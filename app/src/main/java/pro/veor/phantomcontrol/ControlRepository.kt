@@ -16,7 +16,9 @@ import java.util.UUID
 
 internal data class LocalView(val origin:String?=null,val connected:Boolean=false,val snapshot:Snapshot?=null,
     val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList(),val developmentPending:PendingDevelopment? = null,
-    val dialogPage:DialogPage?=null,val dialogMessages:List<DialogMessages> = emptyList())
+    val dialogPage:DialogPage?=null,val dialogMessages:List<DialogMessages> = emptyList(),
+    val quickCatalog:QuickCatalog?=null,val quickHistory:List<QuickRunHistory> = emptyList(),
+    val quickResults:List<QuickRunResult> = emptyList())
 
 internal class ControlRepository private constructor(private val context:Context) {
     companion object {
@@ -42,7 +44,10 @@ internal class ControlRepository private constructor(private val context:Context
             if(damaged||r?.locked==true)emptyList() else r?.eventPages.orEmpty(),
             if(damaged||r?.locked==true)null else r?.developmentPending,
             if(damaged||r?.locked==true)null else r?.dialogPage,
-            if(damaged||r?.locked==true)emptyList() else r?.dialogMessages.orEmpty())
+            if(damaged||r?.locked==true)emptyList() else r?.dialogMessages.orEmpty(),
+            if(damaged||r?.locked==true)null else r?.quickCatalog,
+            if(damaged||r?.locked==true)emptyList() else r?.quickHistory.orEmpty(),
+            if(damaged||r?.locked==true)emptyList() else r?.quickResults.orEmpty())
     }
     private fun loadLocked(){
         if(loaded)return
@@ -287,17 +292,29 @@ internal class ControlRepository private constructor(private val context:Context
         receipt
     }
     suspend fun quickCatalog() =
-        capabilityRequest("quick_actions_v1") { client, instance -> client.quickCatalog(instance) }
+        capabilityRequest("quick_actions_v1") { client, instance ->
+            val catalog=client.quickCatalog(instance,record?.snapshot?.features?.contains("quick_actions_v3")==true)
+            save(checkNotNull(record).copy(quickCatalog=catalog));catalog
+        }
     suspend fun quickHistory() =
-        capabilityRequest("quick_actions_v1") { client, instance -> client.quickHistory(instance) }
-    suspend fun quickSave(title: String, steps: List<String>) =
+        capabilityRequest("quick_actions_v1") { client, instance ->
+            val history=client.quickHistory(instance,record?.snapshot?.features?.contains("quick_actions_v3")==true)
+            val current=checkNotNull(record)
+            val complete=history.filter{it.state in setOf("succeeded","failed","cancelled")}.map{it.id}.toSet()
+            val results=current.quickResults.map{result->history.firstOrNull{it.id==result.id}?.let {
+                result.copy(state=it.state,analysis=it.analysis)
+            }?:result}
+            save(current.copy(quickHistory=history,quickRuns=current.quickRuns.filterValues{it.id !in complete},quickResults=results));history
+        }
+    suspend fun quickSave(title: String, steps: List<String>,settings:QuickSettings?=null) =
         capabilityRequest("quick_actions_v1") { client, instance ->
             val current = checkNotNull(record)
-            val attempt = prepareQuickSave(current.quickSave, title, steps, quickStepNames.keys)
+            val attempt = prepareQuickSave(current.quickSave, title, steps, quickStepNames.keys,settings)
             // Persist the request before the server can commit it.
             save(current.copy(quickSave = attempt))
-            client.quickSave(instance, attempt.id, attempt.title, attempt.steps)
-            save(checkNotNull(record).copy(quickSave = null))
+            client.quickSave(instance, attempt.id, attempt.title, attempt.steps,settings=attempt.settings)
+            val admitted=checkNotNull(record)
+            save(admitted.copy(quickSave = null,composer=admitted.composer.copy(texts=admitted.composer.texts.copy(quickEditor=QuickEditorDraft()))))
         }
     suspend fun quickDelete(id: String) =
         capabilityRequest("quick_actions_v1") { client, instance ->
@@ -306,23 +323,38 @@ internal class ControlRepository private constructor(private val context:Context
             save(current.copy(quickSave = current.quickSave?.takeUnless { it.id == id },
                 quickRuns = current.quickRuns - id))
         }
-    suspend fun quickEdit(previous: QuickDefinition, title: String, steps: List<String>) =
+    suspend fun quickEdit(previous: QuickDefinition, title: String, steps: List<String>,settings:QuickSettings?=previous.settings) =
         capabilityRequest("quick_actions_v1") { client, instance ->
-            client.quickSave(instance, previous.id, title.trim(), steps, previous)
+            client.quickSave(instance, previous.id, title.trim(), steps, previous,settings)
         }
-    suspend fun quickRun(actionId: String) =
+    suspend fun quickRun(actionId: String,revision:Long?=null) =
         capabilityRequest("quick_actions_v1") { client, instance ->
             canonicalQuickId(actionId)
             val current = checkNotNull(record)
-            val requestId = current.quickRuns[actionId] ?: UUID.randomUUID().toString()
-            val pending = current.quickRuns + (actionId to requestId)
-            require(pending.size <= 12)
+            val attempt = prepareQuickRun(current.quickRuns[actionId],revision)
+            val pending = current.quickRuns + (actionId to attempt)
+            require(pending.size <= 64)
             save(current.copy(quickRuns = pending))
-            val result = client.quickRun(instance, requestId, actionId)
+            val result = client.quickRun(instance, attempt.id, actionId,attempt.revision)
+            rememberQuickResult(result)
             // A reported uncertain outcome must not acquire a fresh request ID.
-            if (result.state != "needs_review") save(checkNotNull(record).copy(quickRuns = pending - actionId))
+            if (result.state in setOf("succeeded","failed","cancelled")) save(checkNotNull(record).copy(quickRuns = pending - actionId))
             result
         }
+    suspend fun quickLayout(revision:Long,order:List<String>) = capabilityRequest("quick_actions_v3") { client, instance ->
+        client.quickLayout(instance,revision,order)
+    }
+    private fun rememberQuickResult(result:QuickRunResult) {
+        val current=checkNotNull(record)
+        save(current.copy(quickResults=(listOf(result)+current.quickResults.filter{it.id!=result.id}).take(4)))
+    }
+    suspend fun quickResult(id:String)=capabilityRequest("quick_actions_v3") { client,instance ->
+        client.quickResult(instance,id).also{rememberQuickResult(it)}
+    }
+    suspend fun cachedQuickResult(id:String)=locked {
+        val current=checkNotNull(record);require(!damaged && !current.locked)
+        current.quickResults.single{it.id==id}.copy(replayed=true).also{rememberQuickResult(it)}
+    }
     suspend fun checkUpdate(): AppUpdate? = capabilityRequest("ota_candidate_v1") { client, _ ->
         val update = try { client.availableUpdate() } catch (error: ApiHttpException) {
             if (error.status == 404) return@capabilityRequest null

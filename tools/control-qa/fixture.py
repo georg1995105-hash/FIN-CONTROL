@@ -56,7 +56,7 @@ def work_projection(server):
         rows.append({'request_id':task['id'],'journal_instance':server.instance_id,
             'kind':task['kind'],'origin':'owner','title':task['title'],
             'state':task['state'],'phase':task['state'],'profile':task.get('model'),
-            'updated_at':0,'evidence':[],'provider_usage':None})
+            'updated_at':None,'evidence':[],'provider_usage':None})
     for ident,run in server.quick_runs.items():
         action=server.quick_actions.get(run['action_id'],{})
         rows.append({'request_id':ident,'journal_instance':server.instance_id,
@@ -79,6 +79,7 @@ class Fixture(ThreadingHTTPServer):
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
+        self.advanced_quick=False;self.quick_order=[];self.layout_revision=0;self.layout_changes={}
         self.quick_actions={}
         self.quick_runs={}
         self.quick_save_ids=[]
@@ -120,7 +121,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.fail_catalog_after_save_once:
                     self.server.fail_catalog_after_save_once=False
                     return self.respond(503,{'error':'Synthetic catalog refresh failure'})
-                extended=self.headers.get('X-Phantom-Quick-Steps')=='2'
+                advanced=self.server.advanced_quick and self.headers.get('X-Phantom-Quick-Steps')=='3'
+                extended=advanced or self.headers.get('X-Phantom-Quick-Steps')=='2'
                 steps=[{'id':'health','title':'Состояние сервисов'},
                        {'id':'quota','title':'Квоты ChatGPT'},
                        {'id':'projects','title':'Проекты'}]
@@ -128,6 +130,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {
                     'instance_id':self.server.instance_id,
                     'edit_supported':extended,
+                    **({'schema_version':3,'limits':{'actions':64,'steps':4},
+                        'order':self.server.quick_order,'layout_revision':self.server.layout_revision,
+                        'analysis_profiles':['codex:fixture-01/ultra'],
+                        'scopes':{'control':['health','quota','projects','vpn'],'vpn':['vpn'],'projects':['projects']}}
+                        if advanced else {}),
                     'steps':steps,
                     'actions':[{'id':k,**v} for k,v in self.server.quick_actions.items()]
                 })
@@ -135,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/status':
                 status={'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]}
+                if self.server.advanced_quick:status['features'].append('quick_actions_v3')
                 if self.server.dialogs_enabled:status['features'].append('conversation_index_v1')
                 if self.server.work_enabled:
                     status['features'].append('task_envelope_v1')
@@ -204,9 +212,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,result)
             if self.path.startswith('/v1/actions/'):
                 operation=self.path.split('/')[-1]
-                if operation not in ('save','delete','run','history'):
+                if operation not in ('save','delete','run','history','layout','result'):
                     return self.respond(404,{})
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                def projected_run(ident,run):
+                    analysis=run.get('analysis')
+                    if analysis:
+                        task=self.server.tasks[analysis['id']]
+                        analysis={key:task[key] for key in ('id','state','result')}
+                        run.update(analysis=analysis,state=task['state'])
+                    return {'id':ident,'state':run['state'],'report':run['report'],'analysis':analysis,
+                            'analysis_status':'requested' if analysis else 'not_requested','replayed':True}
+                if operation=='layout':
+                    if not self.server.advanced_quick:return self.respond(404,{})
+                    prior=self.server.layout_changes.get(b['request_id'])
+                    if prior:
+                        if prior['body']!=b:return self.respond(409,{})
+                        return self.respond(200,prior['result'])
+                    if b['revision']!=self.server.layout_revision or set(b['order'])!=set(self.server.quick_actions):return self.respond(409,{})
+                    self.server.quick_order=b['order'];self.server.layout_revision+=1
+                    result={'instance_id':self.server.instance_id,'request_id':b['request_id'],'revision':self.server.layout_revision}
+                    self.server.layout_changes[b['request_id']]={'body':b,'result':result}
+                    return self.respond(200,result)
+                if operation=='result':
+                    run=self.server.quick_runs.get(b.get('id'))
+                    if run is None:return self.respond(400,{})
+                    return self.respond(200,projected_run(b['id'],run))
                 if operation=='history':
                     if set(b)!={'instance_id'}:return self.respond(400,{})
                     if self.server.fail_history_after_run_once:
@@ -214,14 +245,14 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(503,{'error':'Synthetic history refresh failure'})
                     return self.respond(200,{
                         'instance_id':self.server.instance_id,
-                        'runs':[{'id':k,'action_id':v['action_id'],'state':v['state']}
+                        'runs':[{'id':k,'action_id':v['action_id'],**{field:value for field,value in projected_run(k,v).items() if field in ('state','analysis')}}
                                 for k,v in reversed(list(self.server.quick_runs.items()))][:40]})
                 try:ident=str(uuid.UUID(b['id']))
                 except (ValueError,TypeError,KeyError):return self.respond(400,{})
                 if ident!=b['id']:return self.respond(400,{})
                 if operation=='save':
                     keys={'instance_id','id','title','steps'}
-                    if set(b) not in (keys,keys|{'revision'}):return self.respond(400,{})
+                    if set(b) not in (keys,keys|{'revision'},keys|{'settings'},keys|{'revision','settings'}):return self.respond(400,{})
                     title=b['title'];steps=b['steps']
                     if (not isinstance(title,str) or not 1<=len(title.strip())<=80
                             or not isinstance(steps,list) or not 1<=len(steps)<=4
@@ -229,6 +260,7 @@ class Handler(BaseHTTPRequestHandler):
                             or any(step not in ('health','quota','projects','vpn') for step in steps)):
                         return self.respond(400,{})
                     data={'title':title.strip(),'steps':steps}
+                    if 'settings' in b:data['settings']=b['settings']
                     prior=self.server.quick_actions.get(ident)
                     revision=b.get('revision')
                     if prior is not None:
@@ -243,6 +275,7 @@ class Handler(BaseHTTPRequestHandler):
                         if revision is not None:return self.respond(409,{})
                         if len(self.server.quick_actions)>=12:return self.respond(400,{})
                         self.server.quick_actions[ident]={**data,'revision':0}
+                        self.server.quick_order.append(ident);self.server.layout_revision+=1
                     self.server.quick_save_ids.append(ident)
                     if self.server.fail_save_ack_once:
                         self.server.fail_save_ack_once=False
@@ -251,15 +284,16 @@ class Handler(BaseHTTPRequestHandler):
                 if operation=='delete':
                     if set(b)!={'instance_id','id'}:return self.respond(400,{})
                     deleted=self.server.quick_actions.pop(ident,None) is not None
+                    if deleted:
+                        self.server.quick_order=[key for key in self.server.quick_order if key!=ident];self.server.layout_revision+=1
                     return self.respond(200,{'id':ident,'deleted':deleted})
-                if set(b)!={'instance_id','id','action_id'}:return self.respond(400,{})
+                if set(b) not in ({'instance_id','id','action_id'},{'instance_id','id','action_id','revision'}):return self.respond(400,{})
                 action_id=b['action_id']
                 action=self.server.quick_actions.get(action_id)
                 prior=self.server.quick_runs.get(ident)
                 if prior is not None:
                     if prior['action_id']!=action_id:return self.respond(409,{})
-                    return self.respond(200,{'id':ident,'state':prior['state'],
-                                             'report':prior['report'],'replayed':True})
+                    return self.respond(200,projected_run(ident,prior))
                 if action is None:return self.respond(400,{})
                 results=[]
                 for step in action['steps']:
@@ -275,8 +309,17 @@ class Handler(BaseHTTPRequestHandler):
                                'services':[{'name':'Тест VPN','state':'unknown'}]}
                     }[step]
                     results.append({'step':step,'state':'succeeded','data':payload})
-                self.server.quick_runs[ident]={'action_id':action_id,'state':'succeeded','report':results}
-                return self.respond(200,{'id':ident,'state':'succeeded','report':results,'replayed':False})
+                run={'action_id':action_id,'state':'succeeded','report':results}
+                if action.get('settings',{}).get('mode')=='analysis':
+                    if b.get('revision')!=action['revision']:return self.respond(409,{})
+                    task_id=str(uuid.uuid5(uuid.UUID(ident),'analysis-fixture'))
+                    task={'id':task_id,'kind':'chat','model':action['settings']['profile'],'parent_id':None,
+                          'title':'Анализ: '+action['title'],'state':'running','result':'','due':time.monotonic()+2,'updated':time.monotonic()}
+                    for event in ('queued','running','dispatch_started'):add_event(task,event)
+                    self.server.tasks[task_id]=task
+                    run['analysis']={key:task[key] for key in ('id','state','result')}
+                self.server.quick_runs[ident]=run
+                return self.respond(200,{**projected_run(ident,run),'replayed':False})
             if self.path in ('/v1/projects/history','/v1/projects/decisions'):
                 if b.get('project_id')!='fixture' or b.get('instance_id')!=self.server.instance_id:
                     return self.respond(409,{})

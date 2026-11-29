@@ -27,7 +27,7 @@ class ControlApi private constructor(origin: String, internal val token: String?
     }
     fun revoke() { require(request("/v1/session/revoke", JSONObject()).getBoolean("revoked")) }
 
-    private fun request(path: String, body: JSONObject? = null): JSONObject {
+    private fun request(path: String, body: JSONObject? = null,quickVersion:Int=2): JSONObject {
         val c = ControlEndpoint.url(endpoint, path).openConnection() as HttpURLConnection
         try {
             c.instanceFollowRedirects = false
@@ -35,7 +35,7 @@ class ControlApi private constructor(origin: String, internal val token: String?
             c.readTimeout = 15000
             c.useCaches = false
             c.setRequestProperty("Accept", "application/json")
-            if (path == "/v1/actions") c.setRequestProperty("X-Phantom-Quick-Steps", "2")
+            if (path.startsWith("/v1/actions")) c.setRequestProperty("X-Phantom-Quick-Steps", quickVersion.toString())
             require((path == "/v1/session") == (token == null))
             if (token != null) c.setRequestProperty("Authorization", "Bearer " + token)
             if (body != null) {
@@ -171,20 +171,21 @@ class ControlApi private constructor(origin: String, internal val token: String?
         require(reply.getString("instance_id") == instance && reply.getString("project_id") == draft.projectId &&
             reply.getString("request_id") == id)
     }
-    internal fun quickCatalog(instance: String): QuickCatalog =
-        request("/v1/actions").quickCatalog(instance)
+    internal fun quickCatalog(instance: String,advanced:Boolean=false): QuickCatalog =
+        request("/v1/actions",quickVersion=if(advanced)3 else 2).quickCatalog(instance)
 
-    internal fun quickHistory(instance: String): List<QuickRunHistory> =
-        request("/v1/actions/history", JSONObject().put("instance_id", instance)).quickHistory(instance)
+    internal fun quickHistory(instance: String,advanced:Boolean=false): List<QuickRunHistory> =
+        request("/v1/actions/history", JSONObject().put("instance_id", instance),if(advanced)3 else 2).quickHistory(instance)
 
     internal fun quickSave(instance: String, id: String, title: String, steps: List<String>,
-                           previous: QuickDefinition? = null) {
+                           previous: QuickDefinition? = null, settings:QuickSettings?=null) {
         canonicalQuickId(id)
         require(title.isNotBlank() && title.length <= 80 && steps.isNotEmpty() &&
-                steps.size <= 4 && steps.distinct().size == steps.size &&
+                steps.size <= (if(settings==null)4 else quickStepNames.size) && steps.distinct().size == steps.size &&
                 steps.all { it in quickStepNames })
         val body = JSONObject().put("instance_id", instance)
             .put("id", id).put("title", title).put("steps", JSONArray(steps))
+        settings?.validate()?.let{body.put("settings",it.json())}
         if (previous != null) {
             require(previous.id == id)
             body.put("revision", requireNotNull(previous.revision))
@@ -200,12 +201,24 @@ class ControlApi private constructor(origin: String, internal val token: String?
         return reply.getBoolean("deleted")
     }
 
-    internal fun quickRun(instance: String, id: String, actionId: String): QuickRunResult {
+    internal fun quickRun(instance: String, id: String, actionId: String,revision:Long?=null): QuickRunResult {
         canonicalQuickId(id)
         canonicalQuickId(actionId)
-        return request("/v1/actions/run", JSONObject().put("instance_id", instance)
-            .put("id", id).put("action_id", actionId)).quickRun(id)
+        val body=JSONObject().put("instance_id", instance).put("id", id).put("action_id", actionId)
+        revision?.let{body.put("revision",it)}
+        return request("/v1/actions/run",body,if(revision==null)2 else 3).quickRun(id)
     }
+
+    internal fun quickLayout(instance:String,revision:Long,order:List<String>) {
+        require(revision>=0 && order.size<=64 && order.distinct().size==order.size)
+        order.forEach(::canonicalQuickId)
+        val id=java.util.UUID.nameUUIDFromBytes((instance+":"+revision+":"+order.joinToString(",")).toByteArray()).toString()
+        val result=request("/v1/actions/layout",JSONObject().put("instance_id",instance).put("request_id",id)
+            .put("revision",revision).put("order",JSONArray(order)),3)
+        require(result.getString("instance_id")==instance && result.getString("request_id")==id && result.getLong("revision")==revision+1)
+    }
+    internal fun quickResult(instance:String,id:String)=request("/v1/actions/result",
+        JSONObject().put("instance_id",instance).put("id",canonicalQuickId(id)),3).quickRun(id)
 
     internal fun availableUpdate() = request("/v1/updates/manifest").readUpdate()
 

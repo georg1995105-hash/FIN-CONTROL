@@ -124,6 +124,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var quickSavesConfirmed by mutableIntStateOf(0);private set
     var quickOrder by mutableStateOf<List<String>>(emptyList());private set
     var quickIcons by mutableStateOf<Map<String,String>>(emptyMap());private set
+    var quickReportOpen by mutableStateOf(false);private set
+    private var cachedQuickResultIds:Set<String> = emptySet()
     private val shortcutPrefs=application.getSharedPreferences("quick-shortcuts", android.content.Context.MODE_PRIVATE)
     private val repository=ControlRepository.get(application)
     private var polling:Job?=null
@@ -144,6 +146,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         v.origin?.let{origin=it};hasLocalData=v.origin!=null;storageDamaged=v.damaged;cacheLocked=v.locked;syncWarning=v.syncWarning
         connected=v.connected;stale=v.stale;pending=v.pending;historyPages=v.history;eventPages=v.eventPages
         dialogPage=v.dialogPage;dialogMessages=v.dialogMessages
+        cachedQuickResultIds=v.quickResults.map{it.id}.toSet()
+        if(v.locked || v.damaged)quickReportOpen=false
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
         val snap=snapshot
         val instance=snap?.instanceId
@@ -168,6 +172,17 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
                 val parts=item.split(':',limit=2)
                 parts.takeIf{it.size==2 && it[1] in quickShortcutIcons}?.let{it[0] to it[1]}
             }.toMap()
+        }
+        if(snap?.features?.contains("quick_actions_v1")==true) {
+            v.quickCatalog?.let { catalog ->
+                quickCatalog=catalog
+                if(catalog.version>=3) {
+                    quickOrder=catalog.order
+                    quickIcons=catalog.actions.associate{it.id to (it.settings?.icon?:"check")}
+                }
+            }
+            quickHistory=v.quickHistory
+            quickResult=v.quickResults.firstOrNull()?.copy(replayed=true)
         }
         if (!v.connected || snap?.features?.contains("ota_candidate_v1") != true) {
             updateCandidate=null
@@ -207,6 +222,16 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     fun editDevelopmentDraft(project:String,draft:DevelopmentDraft) {
         if(busy || storageDamaged || cacheLocked || composerJournal==null || projects.none{it.id==project}) return
         composerInput=composerInput.copy(development=composerInput.development+(project to draft))
+        persistDrafts()
+    }
+    fun editQuickDraft(draft:QuickEditorDraft) {
+        if(storageDamaged || cacheLocked || composerJournal==null)return
+        composerInput=composerInput.copy(quickEditor=draft)
+        persistDrafts()
+    }
+    fun saveNavigation(navigation:ControlNavigation) {
+        if(storageDamaged || cacheLocked || composerJournal==null)return
+        composerInput=composerInput.copy(navigation=navigation.encode())
         persistDrafts()
     }
     fun handoffToDevelopment(text:String) {
@@ -307,6 +332,16 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
                 catch(e:Exception){
                     if(e is ApiHttpException&&e.status==401)throw e
                     // Keep the last valid list, but never present it as fresh.
+                }
+                if(snapshot?.features?.contains("quick_actions_v3")==true &&
+                    quickHistory.any{it.state in setOf("queued","running","paused")}) {
+                    try {
+                        quickHistory=repository.quickHistory()
+                        quickHistory.firstOrNull{it.id==quickResult?.id}?.let { run ->
+                            quickResult=quickResult?.copy(state=run.state,analysis=run.analysis)
+                        }
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){if(e is ApiHttpException && e.status==401)throw e}
                 }
             }
         }catch(e:CancellationException){throw e}
@@ -460,11 +495,13 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         catch(e:CancellationException) { throw e }
         catch(_:Exception) { error=warning }
     }
-    fun saveQuickAction(title:String,steps:List<String>,previous:QuickDefinition?=null) {
+    fun saveQuickAction(title:String,steps:List<String>,previous:QuickDefinition?=null,settings:QuickSettings?=previous?.settings) {
         if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
         runWork {
-            if(previous==null) repository.quickSave(title,steps)
-            else repository.quickEdit(previous,title,steps)
+            draftWrite?.cancelAndJoin()
+            if(previous==null) repository.quickSave(title,steps,settings)
+            else repository.quickEdit(previous,title,steps,settings)
+            composerInput=composerInput.copy(quickEditor=QuickEditorDraft())
             quickSavesConfirmed++
             refreshQuickCatalogAfterMutation(
                 "Быстрое действие сохранено, но список не обновился. Нажмите «Обновить список».")
@@ -486,11 +523,25 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         val index=ids.indexOf(id)
         if(index<=0)return
         java.util.Collections.swap(ids,index,index-1)
+        quickCatalog?.layoutRevision?.let { revision ->
+            if(!busy && connected && !stale)runWork {
+                repository.quickLayout(revision,ids)
+                refreshQuickCatalogAfterMutation("Порядок сохранён, но список не обновился.")
+            }
+            return
+        }
         quickOrder=ids
         saveQuickAppearance()
     }
     fun chooseQuickIcon(id:String,icon:String) {
         if(icon !in quickShortcutIcons || quickCatalog?.actions?.none{it.id==id}!=false)return
+        quickCatalog?.actions?.firstOrNull{it.id==id}?.takeIf{it.settings!=null}?.let { action ->
+            if(!busy && connected && !stale)runWork {
+                repository.quickEdit(action,action.title,action.steps,requireNotNull(action.settings).copy(icon=icon))
+                refreshQuickCatalogAfterMutation("Значок сохранён, но список не обновился.")
+            }
+            return
+        }
         quickIcons=quickIcons+(id to icon)
         saveQuickAppearance()
     }
@@ -504,7 +555,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     fun runQuickAction(actionId:String) {
         if(busy||!connected||stale||quickCatalog?.actions?.none{it.id==actionId}!=false)return
         runWork {
-            quickResult=repository.quickRun(actionId)
+            val action=quickCatalog?.actions?.single{it.id==actionId}?:return@runWork
+            quickResult=repository.quickRun(actionId,if(quickCatalog?.version==3)action.revision else null)
             try { quickHistory=repository.quickHistory() }
             catch(e:CancellationException) { throw e }
             catch(_:Exception) {
@@ -512,6 +564,24 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             }
         }
     }
+    fun canRunQuickAction(action:QuickDefinition):Boolean {
+        val catalog=quickCatalog?:return false
+        val profile=action.settings?.profile
+        return action.steps.all{it in catalog.available} &&
+            (action.settings?.mode=="no_ai" || profile==null || profile in catalog.analysisProfiles) &&
+            quickHistory.none{it.actionId==action.id && it.state in setOf("queued","running","paused")}
+    }
+    fun openQuickResult(id:String) {
+        if(busy || storageDamaged || cacheLocked)return
+        runWork {
+            quickResult=if(connected && !stale && snapshot?.features?.contains("quick_actions_v3")==true)
+                repository.quickResult(id) else repository.cachedQuickResult(id)
+            quickReportOpen=true
+        }
+    }
+    fun canOpenQuickResult(id:String)=!busy && !storageDamaged && !cacheLocked &&
+        (id in cachedQuickResultIds || connected && !stale && snapshot?.features?.contains("quick_actions_v3")==true)
+    fun closeQuickReport(){quickReportOpen=false}
     fun checkForUpdate() {
         if (busy || !connected || stale) return
         runWork {
@@ -607,18 +677,30 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     }
 }
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
-    var navigation by rememberSaveable(stateSaver = Saver<ControlNavigation, String>(
-        save = { it.encode() }, restore = { ControlNavigation.restore(it) }
-    )) { mutableStateOf(ControlNavigation()) }
+    var navigation by key(s.snapshot?.instanceId,s.cacheLocked) {
+        rememberSaveable(stateSaver = Saver<ControlNavigation, String>(
+            save = { it.encode() }, restore = { ControlNavigation.restore(it) }
+        )) { mutableStateOf(ControlNavigation.restore(s.composerInput.navigation)) }
+    }
     val page = navigation.page
-    val navigate: (Int) -> Unit = { navigation = navigation.select(it) }
+    val navigate: (Int) -> Unit = { navigation = navigation.select(it);s.saveNavigation(navigation) }
     val pageState = key(s.snapshot?.instanceId,s.cacheLocked) { rememberSaveableStateHolder() }
-    BackHandler(navigation.canGoBack) { navigation = navigation.back() }
+    BackHandler(navigation.canGoBack) { navigation = navigation.back();s.saveNavigation(navigation) }
     val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.Email,
         Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build,Icons.Filled.Build)
     val hasProjects=s.snapshot?.features?.contains("project_memory_v1")==true
     val hasActions=s.snapshot?.features?.contains("quick_actions_v1")==true
     val railPages=ControlNavigation.roots
+    if(s.quickReportOpen)s.quickResult?.let { result ->
+        AlertDialog(onDismissRequest=s::closeQuickReport,title={Text("Отчёт действия")},text={
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(statusLabel(result.state))
+                Text("Свежесть наблюдений указана на момент запуска.",style=MaterialTheme.typography.bodySmall)
+                result.reports.forEach { report -> Text(quickStepNames.getValue(report.step),style=MaterialTheme.typography.titleSmall);Text(report.description) }
+                result.analysis?.let{Text("Codex · анализ: "+statusLabel(it.state));if(it.result.isNotBlank())ChatMarkdown(it.result)}
+            }
+        },confirmButton={TextButton(onClick=s::closeQuickReport){Text("Закрыть отчёт")}})
+    }
     // Automatically load each section once per journal/visit. A failed
     // request must not trigger an unbounded retry loop as busy toggles.
     var projectAutoLoad by remember { mutableStateOf<String?>(null) }
