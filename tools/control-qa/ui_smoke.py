@@ -11,6 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from fixture import Fixture
 from ui_nodes import find_node, focused_editor
+from screen_pixels import pixel_rgb
 
 PKG='pro.veor.phantomcontrol'
 OUT=pathlib.Path('control-qa-evidence')
@@ -167,6 +168,13 @@ try:
     (OUT/'screen-metrics.txt').write_text(
         f'{form_factor}: {width}x{height}, dpi={density}, minDp={width_dp:.1f}\n')
     screenshot('00-'+form_factor)
+    if form_factor=='tablet':
+        # Regression gate: missing root Surface previously showed the dark
+        # Android window behind a light MaterialTheme, making text unreadable.
+        bg=pixel_rgb(adb('exec-out','screencap',timeout=40),
+                     width//2,height//2,width=width,height=height)
+        assert bg==(240,242,244), f'Wrong tablet background in light auto theme: {bg}'
+        (OUT/'tablet-background.txt').write_text(f'light auto: {bg}\n')
     node('Подключите персональный сервер управления.')
     tap('Подключение')
     enter('HTTPS-адрес','https://10.0.2.2:38443/phantom-control/')

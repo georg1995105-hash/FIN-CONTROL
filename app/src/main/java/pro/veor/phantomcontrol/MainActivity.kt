@@ -60,7 +60,11 @@ class MainActivity : ComponentActivity() {
                 else -> if(dark) darkColorScheme(primary=Color(0xFFBFCBDA),background=Color(0xFF141619),surface=Color(0xFF22262B)) else lightColorScheme(primary=Color(0xFF395D87),background=Color(0xFFF0F2F4),surface=Color(0xFFE5E8ED))
             }
             MaterialTheme(colorScheme=scheme) {
-                ControlScreen(state,theme) { theme=it; prefs.edit().putString("theme",it).apply() }
+                // A theme does not paint the window itself. The tablet layout
+                // has no Scaffold and must not expose the Android window color.
+                Surface(modifier=Modifier.fillMaxSize(),color=scheme.background) {
+                    ControlScreen(state,theme) { theme=it; prefs.edit().putString("theme",it).apply() }
+                }
             }
         }
     }
