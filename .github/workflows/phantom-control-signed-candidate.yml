@@ -4,6 +4,9 @@ on:
     branches: [work/phantom-control-20261128]
     paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py", "tools/select_phantom_control_previous.py", "tools/test_select_phantom_control_previous.py", "tools/verify_phantom_control_device.py"]
   workflow_dispatch:
+concurrency:
+  group: phantom-control-signed-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -115,8 +118,17 @@ jobs:
           retention-days: 7
   device:
     needs: sign
+    name: Signed Android 15 ${{ matrix.form_factor }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - form_factor: phone
+            profile: pixel_6
+          - form_factor: tablet
+            profile: pixel_c
     permissions:
       actions: read
       contents: read
@@ -152,7 +164,7 @@ jobs:
           api-level: 35
           target: default
           arch: x86_64
-          profile: pixel_6
+          profile: ${{ matrix.profile }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: python3 -B tools/verify_phantom_control_device.py candidate
