@@ -32,6 +32,19 @@ class ControlEndpointTest {
     @Test fun queuedCancellationRoute(){
         assertEquals("https://example.test/v1/tasks/cancel",ControlEndpoint.url("https://example.test","/v1/tasks/cancel").toString())
     }
+    @Test fun quickActionRoutesAreExactAndPreserveDedicatedPrefix(){
+        val origin="https://example.test/phantom-control/"
+        val allowed=listOf("/v1/actions", "/v1/actions/save", "/v1/actions/delete",
+            "/v1/actions/run", "/v1/actions/history")
+        allowed.forEach{ path ->
+            assertEquals("https://example.test/phantom-control"+path,
+                ControlEndpoint.url(origin,path).toString())
+        }
+        listOf("/v1/actions/shell", "/v1/actions/../tasks", "/v1/actions/execute",
+            "/v1/actions//run", "/v1/actions?method=run").forEach{path ->
+            assertTrue(path,runCatching{ControlEndpoint.url(origin,path)}.isFailure)
+        }
+    }
     @Test fun refusesArbitraryRoute(){
         assertTrue(runCatching{ControlEndpoint.url("https://example.test","//evil.test/x")}.isFailure)
     }
