@@ -98,11 +98,16 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var projectDecisionSaved by mutableIntStateOf(0);private set
     var updateCandidate by mutableStateOf<AppUpdate?>(null);private set
     var updateChecked by mutableStateOf(false);private set
+    var quickCatalog by mutableStateOf<QuickCatalog?>(null);private set
+    var quickHistory by mutableStateOf<List<QuickRunHistory>>(emptyList());private set
+    var quickResult by mutableStateOf<QuickRunResult?>(null);private set
     private val repository=ControlRepository.get(application)
     private var polling:Job?=null
     private var draftWrite:Job?=null
     private var composerJournal:String?=null
     private var projectJournal:String?=null
+    private var quickJournal:String?=null
+    private var unresolvedQuickRun:Pair<String,String>?=null
     private var pendingDecision:Pair<String, DecisionDraft>?=null
     init {
         viewModelScope.launch { repository.state.collect{applyLocal(it)} }
@@ -121,6 +126,10 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(!v.connected || projectJournal!=instance || snap?.features?.contains("project_memory_v1")!=true) {
             projects=emptyList();selectedProject=null;projectPage=null;pendingDecision=null
             projectJournal=instance
+        }
+        if (!v.connected || quickJournal!=instance || snap?.features?.contains("quick_actions_v1")!=true) {
+            quickCatalog=null;quickHistory=emptyList();quickResult=null;unresolvedQuickRun=null
+            quickJournal=instance
         }
         if (!v.connected || snap?.features?.contains("ota_candidate_v1") != true) {
             updateCandidate=null
@@ -276,6 +285,39 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             pendingDecision=null
             projectDecisionSaved++
             projectPage=repository.projectHistory(draft.projectId,null)
+        }
+    }
+    fun loadQuickActions() {
+        if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
+        runWork {
+            quickCatalog=repository.quickCatalog()
+            quickHistory=repository.quickHistory()
+        }
+    }
+    fun saveQuickAction(title:String,steps:List<String>) {
+        if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
+        if(title.isBlank()||title.length>80||steps.isEmpty()||steps.distinct().size!=steps.size||
+            steps.size>4||steps.any{it !in quickStepNames})return
+        runWork {
+            repository.quickSave(UUID.randomUUID().toString(),title.trim(),steps)
+            quickCatalog=repository.quickCatalog()
+        }
+    }
+    fun deleteQuickAction(id:String) {
+        if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
+        runWork {
+            repository.quickDelete(id)
+            quickCatalog=repository.quickCatalog()
+        }
+    }
+    fun runQuickAction(actionId:String) {
+        if(busy||!connected||stale||quickCatalog?.actions?.none{it.id==actionId}!=false)return
+        val id=unresolvedQuickRun?.takeIf{it.first==actionId}?.second?:UUID.randomUUID().toString()
+        unresolvedQuickRun=actionId to id
+        runWork {
+            quickResult=repository.quickRun(id,actionId)
+            unresolvedQuickRun=null
+            quickHistory=repository.quickHistory()
         }
     }
     fun checkForUpdate() {
