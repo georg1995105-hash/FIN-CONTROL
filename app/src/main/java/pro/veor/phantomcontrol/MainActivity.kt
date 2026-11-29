@@ -544,13 +544,52 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
             0 -> {
                 if(snap==null){Text(if(s.connected)"Ожидание данных сервера." else "Подключите персональный сервер управления.");Button(onClick={if(s.connected)s.refresh() else navigate(3)},enabled=!s.busy){Text(if(s.connected)"Повторить" else "Подключение")}}
                 else{
-                    Text("Последнее наблюдение: "+snap.observedAt.ifBlank{"Нет данных"})
-                    Text("Автопилот: "+statusLabel(snap.autopilot))
-                    if(snap.services.isEmpty())Text("Нет подтверждённых наблюдений.")
-                    snap.services.forEach{item->
-                        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp)){Text(item.name,style=MaterialTheme.typography.titleMedium);Text(if(s.stale)"Данные устарели" else statusLabel(item.state));Text(if(s.stale)"Обновите подключение" else item.detail)}}
+                    Text("Последнее наблюдение: "+snap.observedAt.ifBlank{"Нет данных"},
+                        style=MaterialTheme.typography.bodySmall)
+                    Text("Автопилот: "+statusLabel(snap.autopilot),
+                        style=MaterialTheme.typography.bodyMedium)
+                    val problems=snap.services.filter{it.state!="ok"}
+                    val unknown=snap.services.count{it.state=="unknown"}
+                    val failed=snap.services.count{it.state=="failed"}
+                    val degraded=snap.services.count{it.state=="degraded"}
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                            Text(if(s.stale)"Нужны свежие данные"
+                                 else if(failed>0)"Есть подтверждённые отказы"
+                                 else if(problems.isNotEmpty())"Требуется внимание"
+                                 else "Отказов в наблюдениях не обнаружено",
+                                 style=MaterialTheme.typography.titleMedium)
+                            Text("Сервисов: "+snap.services.size+
+                                " · Ошибок: "+failed+" · Нестабильных: "+degraded+
+                                " · Неизвестно: "+unknown,
+                                style=MaterialTheme.typography.bodySmall)
+                            if(snap.assessment?.coverageComplete==false)
+                                Text("Проверены не все показатели.",
+                                     style=MaterialTheme.typography.bodySmall)
+                        }
                     }
-                    Button(onClick={navigate(1)}){Text("Задачи")}
+                    if(snap.services.isEmpty())Text("Нет подтверждённых наблюдений.")
+                    var showAll by rememberSaveable { mutableStateOf(false) }
+                    val visibleServices=if(showAll) snap.services else problems.take(6)
+                    visibleServices.forEach{item->
+                        Card(Modifier.fillMaxWidth()){
+                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Text(item.name,style=MaterialTheme.typography.titleMedium)
+                                Text(if(s.stale)"Данные устарели" else statusLabel(item.state))
+                                Text(if(s.stale)"Обновите подключение" else item.detail,
+                                     style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    if(snap.services.size>visibleServices.size || showAll)
+                        TextButton(onClick={showAll=!showAll}){
+                            Text(if(showAll)"Свернуть список" else "Все сервисы ("+snap.services.size+")")
+                        }
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Button(onClick={navigate(1)}){Text("Задачи")}
+                        if("quick_actions_v1" in snap.features)
+                            OutlinedButton(onClick={navigate(7)}){Text("Быстрые действия")}
+                    }
                 }
             }
             1,2 -> {
