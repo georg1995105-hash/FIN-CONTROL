@@ -39,11 +39,35 @@ def wait_for(predicate,limit=45):
         time.sleep(.6)
     raise AssertionError('Expected Android UI state not reached')
 
+launcher_recovery_count = 0
+
+def recover_emulator_launcher(root):
+    """Only recover a known Android launcher ANR; app ANRs and repeated failures fail."""
+    global launcher_recovery_count
+    system = [n.get('text', '') for n in root.iter('node') if n.get('package') == 'android']
+    anrs = [message for message in system
+            if "isn't responding" in message or "keeps stopping" in message]
+    if not anrs:
+        return False
+    if anrs != ["Quickstep isn't responding"] or launcher_recovery_count:
+        raise AssertionError('Unexpected or repeated system ANR')
+    close = find_node(root, 'Close app', actionable=True)
+    if close is None or close.get('package') != 'android':
+        raise AssertionError('Launcher cannot be recovered safely')
+    launcher_recovery_count += 1
+    x1,y1,x2,y2 = map(int,re.findall(r'\d+',close.get('bounds')))
+    adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+    time.sleep(1)
+    adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
+    return True
+
 def locate(text,actionable=True,limit=45,scroll=True):
     end=time.monotonic()+limit
     while time.monotonic()<end:
         try:
-            node=find_node(hierarchy(),text,actionable=actionable)
+            root=hierarchy()
+            if recover_emulator_launcher(root):continue
+            node=find_node(root,text,actionable=actionable)
             if node is not None:return node
         except (subprocess.SubprocessError,ET.ParseError):pass
         if scroll:
