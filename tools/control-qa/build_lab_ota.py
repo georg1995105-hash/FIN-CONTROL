@@ -77,8 +77,8 @@ def main():
     os.umask(0o077)
     STAGE.mkdir(mode=0o700,parents=True,exist_ok=True)
     original=GRADLE.read_text()
-    if original.count('versionCode = 14')!=1 or original.count('versionName = "0.1.0-alpha14"')!=1:
-        raise ValueError('Exact alpha14 source required')
+    if original.count('versionCode = 15')!=1 or original.count('versionName = "0.1.0-alpha15"')!=1:
+        raise ValueError('Exact alpha15 source required')
     exec_ok('openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
             '-subj','/CN=PHANTOM-OTA-LAB','-addext','basicConstraints=critical,CA:TRUE',
             '-keyout',STAGE/'ca.key','-out',STAGE/'ca.pem',quiet=True)
@@ -99,20 +99,20 @@ def main():
             '-keysize','3072','-validity','1','-dname','CN=PHANTOM-OTA-LAB',quiet=True)
     env={**os.environ,'PC_LAB_STORE_PASSWORD':password}
     try:
-        GRADLE.write_text(original.replace('versionCode = 14','versionCode = 13')
-                          .replace('versionName = "0.1.0-alpha14"',
-                                   'versionName = "0.1.0-alpha13"'))
-        cert13,_=build(13,'0.1.0-alpha13',env)
+        GRADLE.write_text(original.replace('versionCode = 15','versionCode = 14')
+                          .replace('versionName = "0.1.0-alpha15"',
+                                   'versionName = "0.1.0-alpha14"'))
+        cert14,_=build(14,'0.1.0-alpha14',env)
         GRADLE.write_text(original)
-        cert14,digest=build(14,'0.1.0-alpha14',env)
+        cert15,digest=build(15,'0.1.0-alpha15',env)
     finally:
         GRADLE.write_text(original)
-    if cert13!=cert14:raise ValueError('Lab upgrade signer mismatch')
-    apk=STAGE/'alpha14.apk'
+    if cert14!=cert15:raise ValueError('Lab upgrade signer mismatch')
+    apk=STAGE/'alpha15.apk'
     manifest={'channel':'candidate','packageName':'pro.veor.phantomcontrol',
-              'versionCode':14,'versionName':'0.1.0-alpha14',
+              'versionCode':15,'versionName':'0.1.0-alpha15',
               'bytes':apk.stat().st_size,'apkSha256':digest,
-              'certificateSha256':cert14,'sourceSha':os.environ['GITHUB_SHA']}
+              'certificateSha256':cert15,'sourceSha':os.environ['GITHUB_SHA']}
     (STAGE/'manifest.json').write_text(json.dumps(manifest))
     print('ADJACENT_LAB_RELEASE_SIGNING_VERIFIED')
 
