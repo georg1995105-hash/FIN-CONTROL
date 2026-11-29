@@ -11,8 +11,12 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'control-qa'))
+from device_rotation import png_dimensions, verify_both_orientations
 from ui_nodes import find_node, focused_editor
 from select_phantom_control_previous import valid_previous
+
+PACKAGE = 'pro.veor.phantomcontrol'
+EVIDENCE = pathlib.Path('control-signed-evidence')
 
 
 def adb(*args, timeout=20):
@@ -65,7 +69,7 @@ def verified_artifact(directory, source=None):
 def start():
     adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '0')
     adb('shell', 'input', 'keyevent', '82')
-    adb('shell', 'am', 'start', '-W', '-n', 'pro.veor.phantomcontrol/.MainActivity')
+    adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
     tap('Подключение')
 
 
@@ -77,11 +81,7 @@ def selected_graphite(root):
 
 
 def swipe_up():
-    size = adb('shell', 'wm', 'size').decode()
-    match = re.findall(r'(\d+)x(\d+)', size)
-    if not match:
-        raise RuntimeError('Cannot determine Android display dimensions')
-    width,height=map(int,match[-1])
+    width, height = png_dimensions(adb('exec-out', 'screencap', '-p'))
     x=width//2
     adb('shell','input','swipe',str(x),str(int(height*.76)),str(x),str(int(height*.3)),'350')
 
@@ -95,6 +95,26 @@ def wait_for_selected_graphite():
             swipe_up()
     raise RuntimeError('Theme setting is not reachable')
 
+
+def verify_installed_apk(metadata):
+    paths = adb('shell', 'pm', 'path', PACKAGE).decode().splitlines()
+    if len(paths) != 1 or not re.fullmatch(r'package:/data/app/[A-Za-z0-9_./=+~-]+/base\.apk', paths[0]):
+        raise RuntimeError('Expected the single installed PHANTOM CONTROL APK')
+    digest = adb('shell', 'sha256sum', paths[0].removeprefix('package:')).decode().split()[0]
+    if digest != metadata['apkSha256']:
+        raise RuntimeError('Installed APK bytes differ from the signed artifact')
+    package = adb('shell', 'dumpsys', 'package', PACKAGE).decode()
+    code = re.search(r'^\s*versionCode=(\d+)\b', package, re.M)
+    name = re.search(r'^\s*versionName=(\S+)\s*$', package, re.M)
+    if code is None or name is None or (int(code[1]), name[1]) != (metadata['versionCode'], metadata['versionName']):
+        raise RuntimeError('Installed Android version differs from the artifact')
+
+
+def observe_settings(orientation):
+    wait_for_selected_graphite()
+    (EVIDENCE / f'settings-{orientation}.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+
+
 def main(candidate):
     endpoint = os.environ['PC_ACCEPTANCE_ENDPOINT']
     url = urllib.parse.urlsplit(endpoint)
@@ -102,26 +122,34 @@ def main(candidate):
         raise ValueError('An explicit HTTPS deployment endpoint is required')
     apk, metadata = verified_artifact(candidate, os.environ['GITHUB_SHA'])
     previous = candidate.with_name('previous')
-    upgrade = previous.is_dir()
-    if upgrade:
-        prior_apk, prior = verified_artifact(previous)
-        if not valid_previous(metadata, prior):
-            raise ValueError('Previous signed version is not adjacent')
-        adb('install', '-r', str(prior_apk), timeout=120)
-        start()
-        tap('Графит')
-        wait_for_selected_graphite()
-        adb('shell', 'am', 'force-stop', 'pro.veor.phantomcontrol')
-    adb('install', '-r', str(apk), timeout=120)
+    prior_apk, prior = verified_artifact(previous)
+    if not valid_previous(metadata, prior):
+        raise ValueError('Previous signed version is not adjacent')
+    EVIDENCE.mkdir(exist_ok=True)
+    adb('install', '-r', str(prior_apk), timeout=120)
+    verify_installed_apk(prior)
     start()
-    if upgrade:
-        wait_for_selected_graphite()
-        print('SIGNED_UPGRADE_OVER_PREVIOUS_PRESERVED_SETTINGS')
+    tap('Графит')
+    wait_for_selected_graphite()
+    adb('shell', 'am', 'force-stop', PACKAGE)
+    adb('install', '-r', str(apk), timeout=120)
+    verify_installed_apk(metadata)
+    start()
+    verify_both_orientations(adb, observe_settings)
+    print('SIGNED_UPGRADE_OVER_PREVIOUS_PRESERVED_SETTINGS_IN_BOTH_ORIENTATIONS')
+    adb('shell', 'am', 'force-stop', PACKAGE)
+    start()
     enter('HTTPS-адрес', endpoint, visible=True)
     enter('Одноразовый код', 'A' * 43, visible=False)
     tap('Подключить')
     wait_for(lambda root: find_node(root, 'Код недействителен, использован или истёк. Получите новый код.'))
     print('SIGNED_APK_INSTALLED; REAL_PUBLIC_HTTPS; INVALID_PAIRING_REJECTED')
+    (EVIDENCE / 'result.json').write_text(json.dumps({
+        'current': {**metadata, 'sourceSha': os.environ['GITHUB_SHA']},
+        'previous': {**prior, 'sourceSha': (previous / 'source-sha.txt').read_text().strip()},
+        'tested': ['installed bytes and version', 'settings preserved', 'both orientations',
+                   'invalid pairing rejected via public HTTPS'],
+    }, sort_keys=True, indent=2) + '\n')
 
 
 if __name__ == '__main__':

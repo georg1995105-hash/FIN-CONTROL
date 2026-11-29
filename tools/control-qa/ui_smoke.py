@@ -10,6 +10,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from fixture import Fixture
+from device_rotation import verify_both_orientations
 from ui_nodes import find_node, focused_editor
 from screen_pixels import pixel_rgb
 
@@ -132,6 +133,48 @@ def wait_task(title,limit=30):
 def screenshot(name):
     (OUT/(name+'.png')).write_bytes(adb('exec-out','screencap','-p'))
 
+
+def verify_settings(orientation):
+    node('Сеанс активен. Срок действия до 12 часов.')
+    screenshot('15-settings-'+orientation)
+
+
+def select_theme(label):
+    node_scrolling(label, enabled=True)
+    tap(label)
+    deadline=time.monotonic()+10
+    while time.monotonic()<deadline:
+        option=find_node(dump(),label,actionable=True)
+        if option is not None and 'true' in (option.get('selected'),option.get('checked')):
+            return
+        time.sleep(.4)
+    raise AssertionError('Theme did not become selected: '+label)
+
+
+def keyboard_visible():
+    return b'mInputShown=true' in adb('shell','dumpsys','input_method')
+
+
+def verify_chat_keyboard():
+    tap('Чат')
+    adb('shell','settings','put','secure','show_ime_with_hard_keyboard','1')
+    try:
+        tap('Сообщение')
+        wait_editor()
+        deadline=time.monotonic()+12
+        while not keyboard_visible() and time.monotonic()<deadline:
+            time.sleep(.3)
+        assert keyboard_visible(), 'Android keyboard did not open for the chat editor'
+        screenshot('17-chat-keyboard')
+        adb('shell','input','keyevent','4')
+        deadline=time.monotonic()+8
+        while keyboard_visible() and time.monotonic()<deadline:
+            time.sleep(.3)
+        assert not keyboard_visible(), 'Android keyboard did not close after Back'
+    finally:
+        adb('shell','settings','put','secure','show_ime_with_hard_keyboard','0')
+
+
 launcher_recoveries=0
 def start():
     """Wait for actual app UI; recover only the unrelated emulator launcher ANR."""
@@ -184,7 +227,7 @@ try:
         # Android window behind a light MaterialTheme, making text unreadable.
         bg=pixel_rgb(adb('exec-out','screencap',timeout=40),
                      width//2,height//2,width=width,height=height)
-        assert bg in ((240,242,244),(229,232,237)), (
+        assert bg in ((242,244,245),(234,237,238)), (
             f'Wrong tablet palette background/card in light auto theme: {bg}')
         (OUT/'tablet-background.txt').write_text(f'light auto: {bg}\n')
     node('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.')
@@ -196,6 +239,13 @@ try:
     enter('Одноразовый код',server.issue())
     tap('Подключить')
     node('Сеанс активен. Срок действия до 12 часов.')
+    verify_both_orientations(adb,verify_settings)
+    for label,key in (('Авто','auto'),('Светлая','light'),('Графит','graphite'),('Тёмно-синяя','navy')):
+        select_theme(label)
+        screenshot('16-theme-'+key)
+    node_scrolling('Авто',reverse=True,enabled=True)
+    select_theme('Авто')
+    verify_chat_keyboard()
     tap('Главная')
     node('Квоты ChatGPT');node('Обычное использование приостановлено');node('5 часов · использовано 54%')
     screenshot('12-usage')
@@ -424,7 +474,7 @@ try:
     screenshot('03-revoked')
     adb('shell','am','force-stop',PKG);start()
     node('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.')
-    (OUT/'result.txt').write_text('PASS: actual Android UI; phone/tablet navigation, authenticated quick actions, invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
+    (OUT/'result.txt').write_text('PASS: actual Android UI; phone/tablet navigation, both orientations, four themes, chat keyboard, authenticated quick actions, invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
     print((OUT/'result.txt').read_text())
 except Exception:
     screenshot('failure')

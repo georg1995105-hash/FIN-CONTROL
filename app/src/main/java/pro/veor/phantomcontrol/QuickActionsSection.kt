@@ -6,90 +6,81 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun QuickActionsSection(state: ControlState) {
+internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
     val catalog=state.quickCatalog
     val enabled=state.connected && !state.stale && !state.busy &&
         !state.storageDamaged && !state.cacheLocked
-    var creating by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var title by remember { mutableStateOf("") }
-    var deleteId by remember { mutableStateOf<String?>(null) }
-    var saveAttempted by remember { mutableStateOf(false) }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var saveAttempted by rememberSaveable { mutableStateOf(false) }
     var seenConfirmedSaves by remember { mutableIntStateOf(state.quickSavesConfirmed) }
     LaunchedEffect(state.quickSavesConfirmed) {
         if (state.quickSavesConfirmed != seenConfirmedSaves) {
             seenConfirmedSaves=state.quickSavesConfirmed
-            creating=false;title="";selected=emptySet();saveAttempted=false
+            creating=false;title="";selected=arrayListOf();saveAttempted=false
         }
     }
 
-    Text("Составьте проверку из готовых действий. Никаких изменений на серверах, оплаты или ремонта этот раздел не выполняет.",
-        style=MaterialTheme.typography.bodyMedium)
-    if (!state.connected || state.stale) {
-        Text("Для запуска требуется актуальное защищённое подключение.",
-            color=MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        Button(onClick=state::loadQuickActions, enabled=enabled) { Text("Обновить список") }
-        OutlinedButton(onClick={creating=true;saveAttempted=false},enabled=enabled && catalog!=null &&
-            catalog.actions.size<12 && catalog.available.isNotEmpty()) { Text("Создать") }
-    }
-    if (catalog==null) {
-        Text(if(state.busy) "Получение списка…" else "Действия пока не загружены.")
-    } else {
-        if(catalog.actions.isEmpty())Text("Пока нет сохранённых действий. Нажмите «Создать».")
-        catalog.actions.forEach { action ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text(action.title,style=MaterialTheme.typography.titleMedium,
-                        maxLines=2,overflow=TextOverflow.Ellipsis)
-                    Text(action.steps.joinToString(" · ") { quickStepNames[it] ?: it },
-                        style=MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Button(onClick={state.runQuickAction(action.id)},enabled=enabled) {
-                            Text("Выполнить")
-                        }
-                        TextButton(onClick={deleteId=action.id},enabled=enabled) {
-                            Text("Удалить")
-                        }
-                    }
+    ControlColumns(wide, start = {
+        ControlCard("Ваши проверки", "Соберите несколько проверок и запускайте их одним нажатием.") {
+            if (!state.connected || state.stale) Text("Подключите CONTROL, чтобы запустить проверку.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Button(onClick={creating=true;saveAttempted=false},
+                    enabled=enabled && catalog!=null && catalog.actions.size<12 &&
+                        catalog.available.isNotEmpty()) { Text("Создать") }
+                TextButton(onClick=state::loadQuickActions, enabled=enabled) { Text("Обновить список") }
+            }
+            if (catalog==null) Text(if(state.busy) "Загрузка…" else "Действия пока не загружены.")
+            else if (catalog.actions.isEmpty()) Text("Сохранённых действий пока нет.")
+        }
+        catalog?.actions.orEmpty().forEach { action ->
+            ControlCard(action.title) {
+                Text(action.steps.joinToString(" · ") { quickStepNames.getValue(it) },
+                    style=MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Button(onClick={state.runQuickAction(action.id)},enabled=enabled) { Text("Выполнить") }
+                    TextButton(onClick={deleteId=action.id},enabled=enabled) { Text("Удалить") }
                 }
             }
         }
+    }, end = {
         state.quickResult?.let { result ->
-            HorizontalDivider()
-            Text(if(result.state=="succeeded") "Результат проверки" else "Требуется проверка",
-                style=MaterialTheme.typography.titleLarge)
-            if(result.replayed)Text("Показан сохранённый результат запроса, повторного запуска не было.",
-                style=MaterialTheme.typography.bodySmall)
-            result.reports.forEach { report ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        Text(quickStepNames[report.step]?:report.step,
-                            style=MaterialTheme.typography.titleMedium)
-                        Text(report.description)
+            ControlCard(if(result.state=="succeeded") "Результат проверки" else "Требуется проверка") {
+                if(result.replayed) Text("Показан сохранённый результат.", style=MaterialTheme.typography.bodySmall)
+                result.reports.forEach { report ->
+                    Surface(shape=MaterialTheme.shapes.medium,
+                        color=MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                            Text(quickStepNames.getValue(report.step),style=MaterialTheme.typography.titleSmall)
+                            Text(report.description)
+                        }
                     }
                 }
             }
         }
-        if(state.quickHistory.isNotEmpty()) {
-            Text("Последние запуски",style=MaterialTheme.typography.titleMedium)
+        if (state.quickHistory.isNotEmpty()) ControlCard("Последние запуски") {
             state.quickHistory.take(5).forEach { run ->
-                val label=catalog.actions.firstOrNull{it.id==run.actionId}?.title ?: "Удалённое действие"
+                val label=catalog?.actions?.firstOrNull{it.id==run.actionId}?.title ?: "Удалённое действие"
                 Text(label+" — "+when(run.state){
                     "succeeded"->"завершено"
                     "needs_review"->"требуется проверка"
                     else->"ошибка"
-                },style=MaterialTheme.typography.bodySmall)
+                },style=MaterialTheme.typography.bodyMedium)
             }
         }
-    }
+    })
 
     if(creating && catalog!=null) {
         AlertDialog(
@@ -105,7 +96,7 @@ internal fun QuickActionsSection(state: ControlState) {
                             Modifier.fillMaxWidth().toggleable(
                                 value=step in selected,
                                 onValueChange={checked ->
-                                    selected=if(checked && selected.size<4) selected+step else selected-step
+                                    selected=ArrayList(if(checked && selected.size<4) selected+step else selected-step)
                                 }),
                             verticalAlignment=Alignment.CenterVertically
                         ) {

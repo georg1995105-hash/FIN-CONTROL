@@ -2,7 +2,7 @@ name: PHANTOM CONTROL signed candidate
 on:
   push:
     branches: [work/phantom-control-20261128]
-    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py", "tools/select_phantom_control_previous.py", "tools/test_select_phantom_control_previous.py", "tools/verify_phantom_control_device.py", "app/**"]
+    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py", "tools/select_phantom_control_previous.py", "tools/test_select_phantom_control_previous.py", "tools/verify_phantom_control_device.py", "tools/control-qa/device_rotation.py", "app/**"]
   workflow_dispatch:
 concurrency:
   group: phantom-control-signed-${{ github.ref }}
@@ -168,3 +168,11 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: python3 -B tools/verify_phantom_control_device.py candidate
+      - name: Upload signed device acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phantom-control-signed-${{ matrix.form_factor }}-evidence
+          path: control-signed-evidence/
+          if-no-files-found: warn
+          retention-days: 7

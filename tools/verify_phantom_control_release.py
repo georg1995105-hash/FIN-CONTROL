@@ -9,6 +9,7 @@ import subprocess
 
 
 PACKAGE = 'pro.veor.phantomcontrol'
+NATIVE_ABIS = {'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'}
 FIN_CONTROL_CERTIFICATE = '650413702d47bffa382494b86a8ecc500f3f9d47602d3454cba951210b3c1f75'
 PHANTOM_VPN_CERTIFICATE = '86bc0b32349dec451d94ed402a1addc1ad3ec6084439cb8dc05aee88e5d8a4ca'
 
@@ -49,9 +50,12 @@ def verify(apk, build_tools, expected_sha256, certificate_sha256, version_code, 
         raise ValueError('Debuggable APK cannot enter the release channel')
     apk_tool(build_tools, 'zipalign', '-c', '-P', '16', '4', apk)
     native = re.search(r'^native-code: (.+)$', manifest, re.M)
+    abis = re.findall(r"'([^']+)'", native[1]) if native else []
+    if set(abis) != NATIVE_ABIS or len(abis) != len(NATIVE_ABIS):
+        raise ValueError('Universal APK must contain all four supported native ABIs')
     return {'packageName': PACKAGE, 'versionCode': version_code, 'versionName': version_name,
             'apkSha256': digest, 'certificateSha256': certificate_sha256,
-            'nativeAbis': re.findall(r"'([^']+)'", native[1]) if native else []}
+            'nativeAbis': abis}
 
 
 def fingerprint(value):

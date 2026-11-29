@@ -2,7 +2,7 @@ name: PHANTOM CONTROL Android HTTPS device contract
 on:
   push:
     branches: [work/phantom-control-20261128]
-    paths: ["app/**", "tools/control-qa/fixture.py", "tools/control-qa/ui_smoke.py", "tools/control-qa/ui_nodes.py", "tools/control-qa/test_*.py", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", ".github/workflows/phantom-control-device.yml"]
+    paths: ["app/**", "tools/control-qa/*.py", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", ".github/workflows/phantom-control-device.yml"]
   workflow_dispatch:
 concurrency:
   group: phantom-control-device-${{ github.ref }}

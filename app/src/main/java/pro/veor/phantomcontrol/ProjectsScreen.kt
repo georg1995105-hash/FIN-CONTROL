@@ -5,66 +5,117 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 
+private val repositoryPath = Regex("[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,100}")
+
 @Composable
-internal fun ProjectsScreen(state: ControlState) {
+internal fun ProjectsScreen(state: ControlState, wide: Boolean) {
     val canRequest = state.connected && !state.stale && !state.busy
-    if (state.projects.isEmpty()) {
-        TextButton(onClick = state::loadProjects, enabled = canRequest) { Text("Загрузить проекты") }
+    val selected = state.selectedProject
+    ControlColumns(wide, start = {
+        ControlCard("Репозитории") {
+            if (state.projects.isEmpty()) {
+                Text(if (!state.connected || state.stale) "Для загрузки подключите CONTROL."
+                     else if (state.busy) "Загрузка проектов…" else "Проекты пока не загружены.")
+                Button(onClick = state::loadProjects, enabled = canRequest) { Text("Загрузить проекты") }
+            }
+            state.projects.forEach { project ->
+                if (project.id == selected?.id) {
+                    FilledTonalButton(onClick = { state.openProject(project) }, enabled = canRequest,
+                        modifier = Modifier.fillMaxWidth()) { Text(project.name) }
+                } else {
+                    OutlinedButton(onClick = { state.openProject(project) }, enabled = canRequest,
+                        modifier = Modifier.fillMaxWidth()) { Text(project.name) }
+                }
+            }
+        }
+        if (selected != null) RepositoryLinks(selected)
+    }, end = {
+        if (selected != null) {
+            DecisionHistory(state, canRequest)
+            DecisionEditor(state, selected, canRequest)
+        }
+    })
+}
+
+@Composable
+private fun RepositoryLinks(project: Project) {
+    val browser = LocalUriHandler.current
+    var linkFailed by rememberSaveable(project.id) { mutableStateOf(false) }
+    val targets = listOf("Открыть репозиторий" to "", "Задачи GitHub" to "/issues",
+        "Изменения" to "/pulls", "Сборки" to "/actions", "Релизы" to "/releases")
+    ControlCard(project.name, project.repository) {
+        if (repositoryPath.matches(project.repository)) {
+            targets.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { (label, path) ->
+                        TextButton(modifier = Modifier.weight(1f), onClick = {
+                            linkFailed = runCatching {
+                                browser.openUri("https://github.com/" + project.repository + path)
+                            }.isFailure
+                        }) { Text(label) }
+                    }
+                }
+            }
+        }
+        if (linkFailed) Text("Не удалось открыть GitHub.", color = MaterialTheme.colorScheme.error)
     }
-    state.projects.forEach { project ->
-        TextButton(onClick = { state.openProject(project) }, enabled = canRequest) { Text(project.name) }
-    }
-    val project = state.selectedProject ?: return
-    Text(project.repository, style = MaterialTheme.typography.labelLarge)
-    Text("История решений", style = MaterialTheme.typography.titleLarge)
+}
+
+@Composable
+private fun DecisionHistory(state: ControlState, canRequest: Boolean) {
     val page = state.projectPage
-    if (page?.decisions?.isEmpty() == true) Text("Записей пока нет.")
-    page?.decisions.orEmpty().forEach { decision ->
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(decision.title, style = MaterialTheme.typography.titleMedium)
-                Text(decision.detail)
-                decision.revision?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                val time = java.time.Instant.ofEpochSecond(decision.createdAt)
-                    .atZone(java.time.ZoneId.systemDefault())
-                    .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
-                Text(time, style = MaterialTheme.typography.bodySmall)
+    ControlCard("История решений") {
+        if (page?.decisions?.isEmpty() == true) Text("Записей пока нет.")
+        page?.decisions.orEmpty().forEach { decision ->
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(decision.title, style = MaterialTheme.typography.titleMedium)
+                    Text(decision.detail)
+                    decision.revision?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Text(formatQuotaTime(decision.createdAt), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { state.loadProjectPage(null) }, enabled = canRequest) { Text("Последние записи") }
+            page?.nextBefore?.let { cursor ->
+                TextButton(onClick = { state.loadProjectPage(cursor) }, enabled = canRequest) { Text("Более ранние") }
             }
         }
     }
-    Row {
-        TextButton(onClick = { state.loadProjectPage(null) }, enabled = canRequest) { Text("Последние записи") }
-        page?.nextBefore?.let { cursor ->
-            TextButton(onClick = { state.loadProjectPage(cursor) }, enabled = canRequest) { Text("Более ранние") }
+}
+
+@Composable
+private fun DecisionEditor(state: ControlState, project: Project, canRequest: Boolean) {
+    var title by rememberSaveable(project.id, state.projectDecisionSaved) { mutableStateOf("") }
+    var detail by rememberSaveable(project.id, state.projectDecisionSaved) { mutableStateOf("") }
+    var revision by rememberSaveable(project.id, state.projectDecisionSaved) { mutableStateOf("") }
+    ControlCard("Новое решение") {
+        OutlinedTextField(title, { if (it.length <= 160) title = it }, Modifier.fillMaxWidth(),
+            singleLine = true, label = { Text("Решение") }, enabled = canRequest)
+        OutlinedTextField(detail, { if (it.length <= 4000) detail = it }, Modifier.fillMaxWidth(),
+            maxLines = 4, label = { Text("Обоснование") }, enabled = canRequest)
+        OutlinedTextField(revision, { if (it.length <= 40) revision = it }, Modifier.fillMaxWidth(),
+            singleLine = true, label = { Text("SHA коммита (необязательно)") }, enabled = canRequest)
+        Button(onClick = {
+            state.writeProjectDecision(DecisionDraft(project.id, title.trim(), detail.trim(), revision.ifBlank { null }))
+        }, modifier = Modifier.align(Alignment.End),
+            enabled = canRequest && title.isNotBlank() && detail.isNotBlank() &&
+                (revision.isEmpty() || revisionPattern.matches(revision))) {
+            Text("Записать решение")
         }
-    }
-    var title by remember(project.id, state.projectDecisionSaved) { mutableStateOf("") }
-    var detail by remember(project.id, state.projectDecisionSaved) { mutableStateOf("") }
-    var revision by remember(project.id, state.projectDecisionSaved) { mutableStateOf("") }
-    OutlinedTextField(title, { if (it.length <= 160) title = it }, Modifier.fillMaxWidth(),
-        singleLine = true, label = { Text("Решение") }, enabled = canRequest)
-    OutlinedTextField(detail, { if (it.length <= 4000) detail = it }, Modifier.fillMaxWidth(),
-        label = { Text("Обоснование") }, enabled = canRequest)
-    OutlinedTextField(revision, { if (it.length <= 40) revision = it }, Modifier.fillMaxWidth(),
-        singleLine = true, label = { Text("SHA коммита (необязательно)") }, enabled = canRequest)
-    Button(onClick = {
-        state.writeProjectDecision(DecisionDraft(project.id, title.trim(), detail.trim(), revision.ifBlank { null }))
-    }, enabled = canRequest && title.isNotBlank() && detail.isNotBlank() &&
-        (revision.isEmpty() || revisionPattern.matches(revision))) {
-        Text("Записать решение")
     }
 }

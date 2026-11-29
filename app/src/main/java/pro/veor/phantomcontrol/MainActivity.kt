@@ -5,8 +5,10 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import kotlinx.coroutines.flow.collect
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -26,11 +28,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -54,27 +55,16 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
             var theme by rememberSaveable { mutableStateOf(prefs.getString("theme","auto") ?: "auto") }
-            val dark = isSystemInDarkTheme()
-            val scheme = when(theme) {
-                "navy" -> darkColorScheme(primary=Color(0xFFAEC5E4),background=Color(0xFF0D1625),
-                    surface=Color(0xFF1C2A3D),surfaceVariant=Color(0xFF2C3B50),
-                    onSurfaceVariant=Color(0xFFBFCCDC),outlineVariant=Color(0xFF3B4B61))
-                "graphite" -> darkColorScheme(primary=Color(0xFFC7D5E4),background=Color(0xFF121519),
-                    surface=Color(0xFF22282F),surfaceVariant=Color(0xFF303943),
-                    onSurfaceVariant=Color(0xFFCBD4DD),outlineVariant=Color(0xFF3C4652))
-                "light" -> lightColorScheme(primary=Color(0xFF355D89),background=Color(0xFFF0F2F4),
-                    surface=Color(0xFFE5E8ED),surfaceVariant=Color(0xFFD8DFE7),
-                    onSurfaceVariant=Color(0xFF475569),outlineVariant=Color(0xFFC3CCD8))
-                else -> if(dark) darkColorScheme(primary=Color(0xFFC7D5E4),background=Color(0xFF121519),
-                    surface=Color(0xFF22282F),surfaceVariant=Color(0xFF303943),
-                    onSurfaceVariant=Color(0xFFCBD4DD),outlineVariant=Color(0xFF3C4652))
-                else lightColorScheme(primary=Color(0xFF355D89),background=Color(0xFFF0F2F4),
-                    surface=Color(0xFFE5E8ED),surfaceVariant=Color(0xFFD8DFE7),
-                    onSurfaceVariant=Color(0xFF475569),outlineVariant=Color(0xFFC3CCD8))
+            val systemDark = isSystemInDarkTheme()
+            val scheme = controlColors(theme, systemDark)
+            val dark = theme == "navy" || theme == "graphite" || (theme == "auto" && systemDark)
+            LaunchedEffect(dark) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val bars = if (dark) SystemBarStyle.dark(transparent)
+                           else SystemBarStyle.light(transparent, transparent)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             MaterialTheme(colorScheme=scheme) {
-                // A theme does not paint the window itself. The tablet layout
-                // has no Scaffold and must not expose the Android window color.
                 Surface(modifier=Modifier.fillMaxSize(),color=scheme.background) {
                     ControlScreen(state,theme) { theme=it; prefs.edit().putString("theme",it).apply() }
                 }
@@ -547,13 +537,17 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
             if(events?.hasMore==true)TextButton(onClick={s.loadEvents(eventId,events.nextAfter)},enabled=!s.busy&&s.connected&&!s.stale){Text("Далее")}
         }}
     )
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()){
         if(maxWidth>=700.dp){
             Row(Modifier.fillMaxSize()){
-                NavigationRail {
-                    railPages.forEach { id ->
-                        NavigationRailItem(selected=page==id, onClick={page=id},
-                            icon={Icon(icons[id],titles[id])},label={Text(when(id) { 4->"Сервисы"; 7->"Действия"; else->titles[id] },maxLines=1)})
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        railPages.forEach { id ->
+                            NavigationRailItem(selected=page==id, onClick={page=id},
+                                icon={Icon(icons[id],titles[id])},label={Text(when(id) { 4->"Сервисы"; 7->"Действия"; else->titles[id] },maxLines=1)})
+                        }
                     }
                 }
                 Body(Modifier.weight(1f),s,page,theme,onTheme,{page=it})
@@ -562,8 +556,8 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
             // Four stable destinations avoid cramped labels and tiny touch targets
             // on narrow phones. Remaining sections stay one tap away in Menu.
             val mainPages=listOf(0,2,1,6)
-            Scaffold(bottomBar={
-                NavigationBar {
+            Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
+                if (!keyboardOpen) NavigationBar(containerColor=MaterialTheme.colorScheme.surfaceContainerLow) {
                     mainPages.forEach { id ->
                         NavigationBarItem(
                             selected=if(id==6) page !in 0..2 else page==id,
@@ -579,21 +573,21 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     }
 }
 
-@Composable private fun ControlCard(
-    title:String, subtitle:String?=null, modifier:Modifier=Modifier,
+@Composable internal fun ControlCard(
+    title:String?, subtitle:String?=null, modifier:Modifier=Modifier,
     content:@Composable ColumnScope.()->Unit
 ) {
     Card(
         modifier=modifier.fillMaxWidth(),
         shape=RoundedCornerShape(24.dp),
-        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
+        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow),
         border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement=Arrangement.spacedBy(12.dp)
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)
         ) {
-            Text(title,style=MaterialTheme.typography.titleLarge)
+            if (title != null) Text(title,style=MaterialTheme.typography.titleLarge)
             if(!subtitle.isNullOrBlank()) Text(subtitle,style=MaterialTheme.typography.bodyMedium,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
             content()
@@ -601,9 +595,29 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     }
 }
 
+@Composable internal fun ControlColumns(
+    wide: Boolean,
+    start: @Composable ColumnScope.() -> Unit,
+    end: @Composable ColumnScope.() -> Unit,
+) {
+    val spacing = Arrangement.spacedBy(14.dp)
+    if (wide) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = spacing) {
+            Column(Modifier.weight(1f), verticalArrangement = spacing, content = start)
+            Column(Modifier.weight(1f), verticalArrangement = spacing, content = end)
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = spacing) {
+            start()
+            end()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun DashboardConnection(s:ControlState,snap:Snapshot?,navigate:(Int)->Unit) {
-    ControlCard("CONTROL", "Подключение и состояние сервера") {
-                        Row(verticalAlignment=Alignment.CenterVertically,
+    ControlCard("Состояние CONTROL") {
+                        FlowRow(
                             horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             StateTag(if(!s.connected)"unknown" else if(s.stale)"degraded" else "ok",
                                 if(!s.connected)"Не подключён" else if(s.stale)"Нет связи" else "Подключён")
@@ -615,10 +629,12 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                             val failed=snap.services.count{it.state=="failed"}
                             val degraded=snap.services.count{it.state=="degraded"}
                             val unknown=snap.services.count{it.state=="unknown"}
-                            Text("Сервисов: "+snap.services.size+"  ·  Сбоев: "+failed+
-                                "  ·  Нестабильно: "+degraded+"  ·  Не проверено: "+unknown,
-                                style=MaterialTheme.typography.bodyMedium)
-                            Text("Последнее наблюдение: "+snap.observedAt.ifBlank{"Нет данных"},
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                DashboardMetric("Сервисы",snap.services.size,Modifier.weight(1f))
+                                DashboardMetric("Сбои",failed,Modifier.weight(1f))
+                                DashboardMetric("Проверить",degraded+unknown,Modifier.weight(1f))
+                            }
+                            Text("Наблюдение: "+observationTime(snap.observedAt),
                                 style=MaterialTheme.typography.bodySmall,
                                 color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -626,6 +642,19 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                             Text(if(s.connected)"Обновить состояние" else "Подключение")
                         }
                     }
+}
+
+private fun observationTime(value: String): String =
+    runCatching { formatQuotaTime(java.time.OffsetDateTime.parse(value).toEpochSecond()) }
+        .getOrDefault("Время недоступно")
+
+@Composable private fun DashboardMetric(label: String, count: Int, modifier: Modifier) {
+    Surface(modifier,shape=RoundedCornerShape(15.dp),color=MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.padding(horizontal=10.dp,vertical=8.dp)) {
+            Text(count.toString(),style=MaterialTheme.typography.titleLarge)
+            Text(label,style=MaterialTheme.typography.labelSmall, maxLines=2)
+        }
+    }
 }
 @Composable private fun DashboardTasks(s:ControlState,snap:Snapshot?,navigate:(Int)->Unit) {
     ControlCard("Активные поручения") {
@@ -644,6 +673,22 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                         TextButton(onClick={navigate(1)}){Text("Все задачи")}
                     }
 }
+@Composable private fun DashboardRecent(snap: Snapshot,navigate:(Int)->Unit) {
+    val recent = snap.tasks.filter { it.state in setOf("succeeded","failed","needs_review") }.take(3)
+    if (recent.isNotEmpty()) ControlCard("Последние результаты") {
+        recent.forEach { task ->
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(task.title,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,
+                    maxLines=2,overflow=TextOverflow.Ellipsis)
+                TextButton(onClick={navigate(if(task.kind=="chat") 2 else 1)}) {
+                    Text(statusLabel(task.state))
+                }
+            }
+        }
+    }
+}
+
 @Composable private fun DashboardInfra(s:ControlState,snap:Snapshot,navigate:(Int)->Unit) {
     ControlCard("Инфраструктура","Краткая сводка наблюдений") {
                         val problems=snap.services.filter{it.state!="ok"}
@@ -661,21 +706,24 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
 
 @Composable private fun StateTag(state:String, override:String?=null) {
     val content=override?:statusLabel(state)
-    val color=when(state) {
-        "failed","needs_review","blocked"->MaterialTheme.colorScheme.error
-        "running","queued","degraded","waiting_connection","sent_waiting"->MaterialTheme.colorScheme.primary
-        else->MaterialTheme.colorScheme.onSurfaceVariant
+    val palette=MaterialTheme.colorScheme
+    val (container, foreground)=when(state) {
+        "failed","needs_review","blocked"->palette.errorContainer to palette.onErrorContainer
+        "ok","succeeded"->palette.tertiaryContainer to palette.onTertiaryContainer
+        "running","queued","degraded","waiting_connection","sent_waiting"->
+            palette.primaryContainer to palette.onPrimaryContainer
+        else->palette.surfaceContainerHigh to palette.onSurfaceVariant
     }
-    Surface(shape=RoundedCornerShape(100.dp),color=MaterialTheme.colorScheme.surfaceVariant) {
-        Text(content,color=color,style=MaterialTheme.typography.labelMedium,
-            modifier=Modifier.padding(horizontal=12.dp,vertical=7.dp))
+    Surface(shape=RoundedCornerShape(100.dp),color=container,contentColor=foreground) {
+        Text(content,style=MaterialTheme.typography.labelMedium,
+            modifier=Modifier.padding(horizontal=10.dp,vertical=5.dp))
     }
 }
 
 @Composable private fun ActionTile(title:String,subtitle:String,enabled:Boolean=true,onClick:()->Unit) {
-    OutlinedButton(
+    FilledTonalButton(
         onClick=onClick,enabled=enabled,
-        modifier=Modifier.fillMaxWidth().heightIn(min=78.dp),
+        modifier=Modifier.fillMaxWidth().heightIn(min=72.dp),
         shape=RoundedCornerShape(18.dp),
         contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp)
     ) {
@@ -687,18 +735,38 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     }
 }
 
+@Composable private fun ChatBubble(text: String, outgoing: Boolean, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(
+            topStart=18.dp,topEnd=18.dp,
+            bottomStart=if(outgoing) 18.dp else 4.dp,
+            bottomEnd=if(outgoing) 4.dp else 18.dp,
+        ),
+        color = if (outgoing) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        contentColor = if (outgoing) scheme.onPrimaryContainer else scheme.onSurface,
+    ) {
+        Text(text,Modifier.padding(horizontal=14.dp,vertical=11.dp),
+            style=MaterialTheme.typography.bodyLarge)
+    }
+}
+
 @Composable private fun TaskResultCard(
     t:Task,s:ControlState,isChat:Boolean,continueChat:(Task)->Unit
 ) {
     val local=s.pending.firstOrNull{it.id==t.id}
-    ControlCard(t.title,if(isChat) t.model?.let{modelLabel(it)} else kindLabel(t.kind)) {
+    ControlCard(if(isChat) null else t.title,if(isChat) null else kindLabel(t.kind)) {
+        if (isChat) ChatBubble(t.title,true,Modifier.align(Alignment.End).padding(start=28.dp))
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             StateTag(t.state)
             Spacer(Modifier.weight(1f))
             if(local==null&&s.snapshot?.features?.contains("task_events_v1")==true)
                 TextButton(onClick={s.openEvents(t)},enabled=s.canOpenEvents(t)){Text("Этапы")}
         }
-        if(t.result.isNotBlank()) {
+        if(isChat && t.result.isNotBlank()) {
+            ChatBubble(t.result,false,Modifier.align(Alignment.Start).padding(end=24.dp))
+        } else if(t.result.isNotBlank()) {
             Surface(shape=RoundedCornerShape(16.dp),
                 color=MaterialTheme.colorScheme.surfaceVariant) {
                 Text(t.result,Modifier.fillMaxWidth().padding(14.dp),
@@ -709,7 +777,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
             Text("Ответ с учётом предыдущего диалога",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         if(isChat&&t.state=="succeeded"&&s.snapshot?.features?.contains("chat_parent")==true)
-            Button(onClick={continueChat(t)},enabled=!s.busy){Text("Продолжить диалог")}
+            TextButton(onClick={continueChat(t)},enabled=!s.busy){Text("Продолжить диалог")}
         if(local!=null&&!local.attempted)
             TextButton(onClick={s.discard(t.id)},enabled=!s.busy){Text("Удалить неотправленное")}
         if(local?.blocked==true&&!local.acknowledged)
@@ -739,7 +807,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     LaunchedEffect(page){scroll.scrollTo(0)}
     val snap=s.snapshot
     BoxWithConstraints(modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter) {
-        val tabletGrid=maxWidth>=720.dp
+        val tabletGrid=maxWidth>=670.dp
         Column(
             Modifier.widthIn(max=1000.dp).fillMaxWidth().fillMaxHeight()
                 .verticalScroll(scroll).padding(horizontal=16.dp,vertical=20.dp),
@@ -749,18 +817,6 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 Column(Modifier.weight(1f)) {
                     Text(if(page==0)"PHANTOM CONTROL" else titles[page],
                         style=MaterialTheme.typography.headlineMedium)
-                    Text(when(page) {
-                        0->"Состояние и быстрый доступ"
-                        1->"Поручения, очередь и результаты"
-                        2->"Диалоги, модели и история"
-                        3->"Подключение, обновления и темы"
-                        4->"Наблюдения и диагностика"
-                        5->"Ваши репозитории и решения"
-                        7->"Проверки одним нажатием"
-                        else->"Другие возможности"
-                    },
-                        style=MaterialTheme.typography.bodySmall,
-                        color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick={s.refresh()},enabled=!s.busy&&!s.refreshing&&s.connected) {
                     Icon(Icons.Filled.Refresh,"Обновить")
@@ -788,7 +844,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                         if(snap?.features?.contains("codex_usage_v1")==true)
                             CodexQuotaCard(snap.codexUsage,s.stale)
                     }
-                    ControlCard("Быстрый доступ","Выберите, что нужно сделать") {
+                    ControlCard("Быстрый доступ") {
                         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             Box(Modifier.weight(1f)){
                                 ActionTile("Спросить ИИ","Новый вопрос или продолжение",s.connected){navigate(2)}
@@ -816,138 +872,151 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                         DashboardTasks(s,snap,navigate)
                         if(snap!=null)DashboardInfra(s,snap,navigate)
                     }
+                    if(snap!=null)DashboardRecent(snap,navigate)
                 }
                 1,2 -> {
                     val isChat=page==2
-                    val available=snap?.capabilities.orEmpty().filter{
-                        if(isChat)it.kind=="chat" else it.kind!="chat"
-                    }
-                    ControlCard(if(isChat)"Новый запрос" else "Новое поручение",
-                        if(isChat)"Общайтесь с ИИ и возвращайтесь к своим диалогам" else
-                            "Сформулируйте цель, выберите исполнителя и запустите задачу") {
-                        if(isChat&&snap?.features?.contains("chat_parent")==true) {
-                            Text(if(s.missingChatParent)"Предыдущий диалог недоступен. Выберите другой." else
-                                if(s.chatParent==null)"Без предыдущего контекста" else
-                                    "Продолжение: "+s.chatParent!!.title.take(80),
-                                style=MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick={s.selectConversation(null)},enabled=!s.busy){
-                                Text("Новый диалог")
-                            }
-                            if(s.pendingChat!=null)StateTag("running","Ответ готовится")
+                    ControlColumns(tabletGrid, start={
+                        val available=snap?.capabilities.orEmpty().filter{
+                            if(isChat)it.kind=="chat" else it.kind!="chat"
                         }
-                        if(available.isEmpty()) Text("Сервер пока не предоставил доступного исполнителя.")
-                        else {
-                            val selectedKind=if(isChat)"chat" else
-                                s.composerInput.taskKind?.takeIf{kind->available.any{it.kind==kind}}
-                                    ?:available.first().kind
-                            val selected=available.firstOrNull{it.kind==selectedKind}
-                            val selectedModel=s.composerInput.modelFor(selectedKind,selected?.models.orEmpty())
-                            if(!isChat) {
-                                Text("Режим",style=MaterialTheme.typography.titleSmall)
-                                available.forEach{c->
-                                    FilterChip(c.kind==selectedKind,{
-                                        if(c.kind!=selectedKind)c.models.firstOrNull()?.let{
-                                            s.chooseExecutor(c.kind,it)
-                                        }
-                                    },{Text(kindLabel(c.kind))},enabled=!s.busy)
+                        ControlCard(if(isChat)"Сообщение в чат" else "Новое поручение") {
+                            if(isChat&&snap?.features?.contains("chat_parent")==true) {
+                                Text(if(s.missingChatParent)"Предыдущий диалог недоступен. Выберите другой." else
+                                    if(s.chatParent==null)"Без предыдущего контекста" else
+                                        "Продолжение: "+s.chatParent!!.title.take(80),
+                                    style=MaterialTheme.typography.bodySmall)
+                                TextButton(onClick={s.selectConversation(null)},enabled=!s.busy){
+                                    Text("Новый диалог")
+                                }
+                                if(s.pendingChat!=null)StateTag("running","Ответ готовится")
+                            }
+                            if(available.isEmpty()) Text("Сервер пока не предоставил доступного исполнителя.")
+                            else {
+                                val selectedKind=if(isChat)"chat" else
+                                    s.composerInput.taskKind?.takeIf{kind->available.any{it.kind==kind}}
+                                        ?:available.first().kind
+                                val selected=available.firstOrNull{it.kind==selectedKind}
+                                val selectedModel=s.composerInput.modelFor(selectedKind,selected?.models.orEmpty())
+                                if(!isChat) {
+                                    Text("Режим",style=MaterialTheme.typography.titleSmall)
+                                    available.forEach{c->
+                                        FilterChip(c.kind==selectedKind,{
+                                            if(c.kind!=selectedKind)c.models.firstOrNull()?.let{
+                                                s.chooseExecutor(c.kind,it)
+                                            }
+                                        },{Text(kindLabel(c.kind))},enabled=!s.busy)
+                                    }
+                                }
+                                if(!isChat && selected?.models?.size!=1)
+                                    Text("Модель",style=MaterialTheme.typography.titleSmall)
+                                ProfilePicker(selected?.models.orEmpty(),selectedModel,
+                                    !s.busy&&!s.storageDamaged&&!s.cacheLocked) {
+                                    s.chooseExecutor(selectedKind,it)
+                                }
+                                val message=if(isChat)s.chatDraft else s.draft
+                                OutlinedTextField(message,{
+                                    s.editDraft(isChat,it,selectedKind,selectedModel)
+                                },Modifier.fillMaxWidth(),label={
+                                    Text(if(isChat)"Сообщение" else "Поручение")
+                                },minLines=1,maxLines=4,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked,
+                                    shape=RoundedCornerShape(18.dp))
+                                val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
+                                if(message.isNotEmpty()||message!=saved||s.draftSaving) {
+                                    Text(if(s.draftSaveFailed)"Черновик не сохранён" else
+                                        if(message==saved&&!s.draftSaving)"Черновик сохранён" else
+                                            "Сохранение черновика…",
+                                        style=MaterialTheme.typography.bodySmall)
+                                }
+                                Button(onClick={selectedModel?.let{s.submit(selectedKind,it)}},
+                                    enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&
+                                        selectedModel!=null&&s.canQueue(selectedKind,selectedModel)&&
+                                        (!isChat||s.pendingChat==null),
+                                    modifier=if(isChat) Modifier.align(Alignment.End)
+                                        else Modifier.fillMaxWidth().heightIn(min=48.dp)) {
+                                    Text(if(s.stale||!s.connected)"Сохранить поручение" else
+                                        if(isChat)"Отправить" else "Запустить")
                                 }
                             }
-                            Text("Модель и уровень размышления",style=MaterialTheme.typography.titleSmall)
-                            ProfilePicker(selected?.models.orEmpty(),selectedModel,
-                                !s.busy&&!s.storageDamaged&&!s.cacheLocked) {
-                                s.chooseExecutor(selectedKind,it)
-                            }
-                            val message=if(isChat)s.chatDraft else s.draft
-                            OutlinedTextField(message,{
-                                s.editDraft(isChat,it,selectedKind,selectedModel)
-                            },Modifier.fillMaxWidth(),label={
-                                Text(if(isChat)"Сообщение" else "Поручение")
-                            },minLines=3,enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked,
-                                shape=RoundedCornerShape(18.dp))
-                            val saved=if(isChat)s.savedDrafts.chat else s.savedDrafts.task
-                            if(message.isNotEmpty()||message!=saved||s.draftSaving) {
-                                Text(if(s.draftSaveFailed)"Черновик не сохранён" else
-                                    if(message==saved&&!s.draftSaving)"Черновик сохранён" else
-                                        "Сохранение черновика…",
-                                    style=MaterialTheme.typography.bodySmall)
-                            }
-                            Button(onClick={selectedModel?.let{s.submit(selectedKind,it)}},
-                                enabled=!s.busy&&message.isNotBlank()&&message.length<=4000&&
-                                    selectedModel!=null&&s.canQueue(selectedKind,selectedModel)&&
-                                    (!isChat||s.pendingChat==null),
-                                modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) {
-                                Text(if(s.stale||!s.connected)"Сохранить поручение" else
-                                    if(isChat)"Отправить" else "Запустить")
+                        }
+                    },end={
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text(if(isChat)"История диалогов" else "История задач",
+                                style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+                            if(snap?.features?.contains("task_history_v1")==true)
+                                TextButton(onClick={s.openHistory(if(isChat)"chat" else "diagnose")},
+                                    enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked){
+                                    Text("Вся история")
+                                }
+                        }
+                        val tasks=snap?.tasks.orEmpty().filter{
+                            if(isChat)it.kind=="chat" else it.kind!="chat"
+                        }
+                        if(tasks.isEmpty())ControlCard("Пока пусто"){
+                            Text(if(isChat)"Начните новый разговор." else "Создайте первое поручение.")
+                        }
+                        tasks.take(30).forEach{task->
+                            TaskResultCard(task,s,isChat) {
+                                s.selectConversation(it)
+                                scope.launch{scroll.animateScrollTo(0)}
                             }
                         }
-                    }
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                        Text(if(isChat)"История диалогов" else "История задач",
-                            style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
-                        if(snap?.features?.contains("task_history_v1")==true)
-                            TextButton(onClick={s.openHistory(if(isChat)"chat" else "diagnose")},
-                                enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked){
-                                Text("Вся история")
-                            }
-                    }
-                    val tasks=snap?.tasks.orEmpty().filter{
-                        if(isChat)it.kind=="chat" else it.kind!="chat"
-                    }
-                    if(tasks.isEmpty())ControlCard("Пока пусто"){
-                        Text(if(isChat)"Начните новый разговор." else "Создайте первое поручение.")
-                    }
-                    tasks.take(30).forEach{task->
-                        TaskResultCard(task,s,isChat) {
-                            s.selectConversation(it)
-                            scope.launch{scroll.animateScrollTo(0)}
-                        }
-                    }
+                    })
                 }
                 4 -> {
-                    ControlCard("Диагностика","Проверки только читают данные. Автоматический ремонт не включён.") {
-                        StateTag(snap?.autopilot?:"unknown","Автопилот: "+statusLabel(snap?.autopilot?:"unknown"))
-                        val a=snap?.assessment
-                        Text(if(s.stale)"Нет свежих подтверждённых данных" else if(a==null)
-                            "Сервер не предоставил заключение." else when(a.state){
-                                "confirmed_faults"->"Есть подтверждённые отказы"
-                                "insufficient_evidence"->"Недостаточно данных"
-                                "degraded_observations"->"Обнаружена нестабильность"
-                                else->"Отказов в наблюдениях не обнаружено"
-                            })
-                        if(a?.coverageComplete==false)Text("Проверены не все необходимые показатели.")
-                        Button(onClick={navigate(1)},
-                            enabled=snap?.capabilities?.any{it.kind=="diagnose"}==true){
-                            Text("Поручить диагностику")
+                    ControlColumns(tabletGrid,start={
+                        ControlCard("Диагностика","Проверка состояния сервисов") {
+                            StateTag(snap?.autopilot?:"unknown","Автопилот: "+statusLabel(snap?.autopilot?:"unknown"))
+                            val a=snap?.assessment
+                            Text(if(s.stale)"Нет свежих подтверждённых данных" else if(a==null)
+                                "Сервер не предоставил заключение." else when(a.state){
+                                    "confirmed_faults"->"Есть подтверждённые отказы"
+                                    "insufficient_evidence"->"Недостаточно данных"
+                                    "degraded_observations"->"Обнаружена нестабильность"
+                                    else->"Отказов в наблюдениях не обнаружено"
+                                })
+                            if(a?.coverageComplete==false)Text("Проверены не все необходимые показатели.")
+                            Button(onClick={navigate(1)},
+                                enabled=snap?.capabilities?.any{it.kind=="diagnose"}==true){
+                                Text("Поручить диагностику")
+                            }
                         }
-                    }
-                    snap?.assessment?.findings.orEmpty().forEach{finding->
-                        ControlCard(finding.name){
-                            StateTag(finding.state)
-                            Text(when(finding.nextStep) {
-                                "investigate_cause"->"Нужно установить причину отказа"
-                                "confirm_observation"->"Нужно подтвердить нестабильность"
-                                else->"Нужно получить актуальные данные"
-                            })
+                        snap?.assessment?.findings.orEmpty().forEach{finding->
+                            ControlCard(finding.name,"Требует внимания"){
+                                StateTag(finding.state)
+                                Text(when(finding.nextStep) {
+                                    "investigate_cause"->"Нужно установить причину отказа"
+                                    "confirm_observation"->"Нужно подтвердить нестабильность"
+                                    else->"Нужно получить актуальные данные"
+                                })
+                            }
                         }
-                    }
-                    if(snap?.services.isNullOrEmpty())ControlCard("Сервисы"){
-                        Text("Наблюдений пока нет.")
-                    }
-                    else snap!!.services.forEach{item->
-                        ControlCard(item.name){
-                            StateTag(if(s.stale)"unknown" else item.state)
-                            Text(if(s.stale)"Обновите подключение" else item.detail)
+                    },end={
+                        val findings=snap?.assessment?.findings.orEmpty().map { it.name }.toSet()
+                        val services=snap?.services.orEmpty()
+                        if(services.isEmpty())ControlCard("Сервисы"){
+                            Text("Наблюдений пока нет.")
                         }
-                    }
+                        else ControlCard("Сервисы"){
+                            services.forEachIndexed{index,item->
+                                if(tabletGrid || item.name !in findings) {
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                        Text(item.name,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                                        StateTag(if(s.stale)"unknown" else item.state)
+                                    }
+                                }
+                                Text(if(s.stale)"Обновите подключение" else item.detail,
+                                    style=MaterialTheme.typography.bodySmall,
+                                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                if(index < services.lastIndex) HorizontalDivider()
+                            }
+                        }
+                    })
                 }
-                5 -> ControlCard("Проекты","История решений и связанная разработка"){
-                    ProjectsScreen(s)
-                }
-                7 -> ControlCard("Быстрые действия","Запуск реальных разрешённых серверных проверок"){
-                    QuickActionsSection(s)
-                }
+                5 -> ProjectsScreen(s,tabletGrid)
+                7 -> QuickActionsSection(s,tabletGrid)
                 6 -> {
-                    ControlCard("Разделы","Настройки и дополнительные возможности"){
+                    ControlCard("Разделы"){
                         ActionTile("Настройки","Подключение, безопасность и оформление"){navigate(3)}
                         ActionTile("Инфраструктура","Состояние сервисов и диагностика"){navigate(4)}
                         if(snap?.features?.contains("project_memory_v1")==true)
@@ -957,58 +1026,61 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                     }
                 }
                 3 -> {
-                    ControlCard("Защищённое подключение","Данные и задания принадлежат только вашему серверу") {
-                        OutlinedTextField(s.origin,{s.origin=it},Modifier.fillMaxWidth(),
-                            label={Text("HTTPS-адрес")},singleLine=true,
-                            enabled=!s.busy&&!s.connected&&!s.hasLocalData&&!s.storageDamaged)
-                        if(!s.connected)OutlinedTextField(s.pairingCode,{s.pairingCode=it},
-                            Modifier.fillMaxWidth(),label={Text("Одноразовый код")},singleLine=true,
-                            visualTransformation=PasswordVisualTransformation(),enabled=!s.busy)
-                        Text(if(s.connected)"Сеанс активен. Срок действия до 12 часов." else
-                            "Код действует 10 минут. Получите его через доверенный канал владельца.",
-                            style=MaterialTheme.typography.bodySmall)
-                        var confirmClear by remember { mutableStateOf(false) }
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Button(onClick={s.connect()},enabled=!s.busy&&!s.connected&&!s.storageDamaged){
-                                Text("Подключить")
+                    ControlColumns(tabletGrid,start={
+                        ControlCard("Подключение") {
+                            OutlinedTextField(s.origin,{s.origin=it},Modifier.fillMaxWidth(),
+                                label={Text("HTTPS-адрес")},singleLine=true,
+                                enabled=!s.busy&&!s.connected&&!s.hasLocalData&&!s.storageDamaged)
+                            if(!s.connected)OutlinedTextField(s.pairingCode,{s.pairingCode=it},
+                                Modifier.fillMaxWidth(),label={Text("Одноразовый код")},singleLine=true,
+                                visualTransformation=PasswordVisualTransformation(),enabled=!s.busy)
+                            Text(if(s.connected)"Сеанс активен. Срок действия до 12 часов." else
+                                "Код действует 10 минут. Получите его через доверенный канал владельца.",
+                                style=MaterialTheme.typography.bodySmall)
+                            var confirmClear by remember { mutableStateOf(false) }
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Button(onClick={s.connect()},enabled=!s.busy&&!s.connected&&!s.storageDamaged){
+                                    Text("Подключить")
+                                }
+                                OutlinedButton(onClick={
+                                    if(s.pending.isEmpty()&&s.draft.isEmpty()&&s.chatDraft.isEmpty())
+                                        s.disconnect() else confirmClear=true
+                                },enabled=!s.busy&&s.connected){Text("Выйти")}
                             }
-                            OutlinedButton(onClick={
-                                if(s.pending.isEmpty()&&s.draft.isEmpty()&&s.chatDraft.isEmpty())
-                                    s.disconnect() else confirmClear=true
-                            },enabled=!s.busy&&s.connected){Text("Выйти")}
+                            if(!s.connected&&(s.hasLocalData||s.storageDamaged))
+                                TextButton(onClick={confirmClear=true},enabled=!s.busy){
+                                    Text("Удалить локальные данные")
+                                }
+                            if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},
+                                title={Text("Удалить локальные данные?")},
+                                text={Text("Сохранённые данные и неотправленные поручения будут удалены. Серверные задачи не отменяются.")},
+                                confirmButton={TextButton(onClick={
+                                    confirmClear=false
+                                    if(s.connected)s.disconnect() else s.clearLocal()
+                                }){Text("Удалить")}},
+                                dismissButton={TextButton(onClick={confirmClear=false}){Text("Отмена")}})
                         }
-                        if(!s.connected&&(s.hasLocalData||s.storageDamaged))
-                            TextButton(onClick={confirmClear=true},enabled=!s.busy){
-                                Text("Удалить локальные данные")
-                            }
-                        if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},
-                            title={Text("Удалить локальные данные?")},
-                            text={Text("Сохранённые данные и неотправленные поручения будут удалены. Серверные задачи не отменяются.")},
-                            confirmButton={TextButton(onClick={
-                                confirmClear=false
-                                if(s.connected)s.disconnect() else s.clearLocal()
-                            }){Text("Удалить")}},
-                            dismissButton={TextButton(onClick={confirmClear=false}){Text("Отмена")}})
-                    }
-                    ControlCard("Оформление","По умолчанию используется тема устройства") {
-                        listOf("auto" to "Авто","light" to "Светлая",
-                            "graphite" to "Графит","navy" to "Тёмно-синяя")
-                            .chunked(2).forEach{group->
-                                Row(Modifier.fillMaxWidth(),
-                                    horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                                    group.forEach{(key,label)->
-                                        FilterChip(theme==key,{onTheme(key)},{Text(label)},
-                                            modifier=Modifier.weight(1f))
+                    },end={
+                        ControlCard("Оформление") {
+                            listOf("auto" to "Авто","light" to "Светлая",
+                                "graphite" to "Графит","navy" to "Тёмно-синяя")
+                                .chunked(2).forEach{group->
+                                    Row(Modifier.fillMaxWidth(),
+                                        horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                        group.forEach{(key,label)->
+                                            FilterChip(theme==key,{onTheme(key)},{Text(label)},
+                                                modifier=Modifier.weight(1f))
+                                        }
                                     }
                                 }
-                            }
-                    }
-                    if(snap?.features?.contains("codex_usage_v1")==true)
-                        CodexQuotaCard(snap.codexUsage,s.stale)
-                    if(snap?.features?.contains("ota_candidate_v1")==true)
-                        ControlCard("Обновления","Проверка подлинности APK перед установкой") {
-                            UpdateSection(s)
                         }
+                        if(snap?.features?.contains("codex_usage_v1")==true)
+                            CodexQuotaCard(snap.codexUsage,s.stale)
+                        if(snap?.features?.contains("ota_candidate_v1")==true)
+                            ControlCard("Обновления") {
+                                UpdateSection(s)
+                            }
+                    })
                 }
             }
         }
@@ -1017,7 +1089,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
 
 @Composable
 private fun CodexQuotaCard(usage:CodexUsage?,offline:Boolean) {
-    ControlCard("Квоты ChatGPT","Использование и время восстановления лимитов") {
+    ControlCard("Квоты ChatGPT") {
         if(usage==null)Text("Сведения о квоте недоступны.")
         else {
             val fresh=!offline&&usage.isFresh(System.currentTimeMillis()/1000)

@@ -47,7 +47,6 @@ internal fun UpdateSection(state: ControlState) {
         }
     }
 
-    Text("Обновления", style = MaterialTheme.typography.titleLarge)
     val canRequest = state.connected && !state.stale && !state.busy
     TextButton(onClick = { error = null; state.checkForUpdate() }, enabled = canRequest) {
         Text("Проверить обновления")
