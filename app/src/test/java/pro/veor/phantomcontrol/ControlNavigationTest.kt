@@ -19,6 +19,16 @@ class ControlNavigationTest {
         assertEquals(state, ControlNavigation.restore(state.encode()))
         assertEquals(state, state.select(2))
     }
+    @Test fun pairingKeepsSettingsWhileStartupRestoresTheJournalAndReplacementDoesNotLeakIt() {
+        val settings=ControlNavigation().select(6).select(3)
+        assertEquals(settings,settings.bindJournal(null,"new",""))
+        val dialogs=ControlNavigation().select(2).select(10)
+        assertEquals(dialogs,ControlNavigation().bindJournal(null,"cached",dialogs.encode()))
+        assertEquals(ControlNavigation(),settings.bindJournal("old","new",""))
+        assertEquals(ControlNavigation(),dialogs.bindJournal("cached",null,""))
+        assertEquals(ControlNavigation(),dialogs.bindJournal("cached","cached",dialogs.encode(),true))
+        assertEquals(dialogs,dialogs.bindJournal("cached","cached",settings.encode()))
+    }
     @Test fun corruptedOrInvalidSavedStateFallsBackSafely() {
         for (value in listOf("", "9||0|2|8|6", "0||0|2|8|6,99", "0||0|2|8|6,2"))
             assertEquals(ControlNavigation(), ControlNavigation.restore(value))

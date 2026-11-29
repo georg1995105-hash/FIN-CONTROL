@@ -29,6 +29,13 @@ internal data class ControlNavigation(
         previousTabs.isNotEmpty() -> copy(tab = previousTabs.last(), previousTabs = previousTabs.dropLast(1))
         else -> this
     }
+    /** Pairing keeps its open Settings page; a restored/different journal owns its saved stacks. */
+    fun bindJournal(previous: String?, next: String?, saved: String, locked: Boolean = false): ControlNavigation = when {
+        locked || next == null -> ControlNavigation()
+        previous == next -> this
+        previous == null && saved.isEmpty() -> this
+        else -> restore(saved)
+    }
     fun encode(): String = (listOf(tab.toString(), previousTabs.joinToString(",")) +
         stacks.map { it.joinToString(",") }).joinToString("|")
     companion object {

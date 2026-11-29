@@ -677,10 +677,17 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     }
 }
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
-    var navigation by key(s.snapshot?.instanceId,s.cacheLocked) {
+    var navigation by key(s.cacheLocked) {
         rememberSaveable(stateSaver = Saver<ControlNavigation, String>(
             save = { it.encode() }, restore = { ControlNavigation.restore(it) }
         )) { mutableStateOf(ControlNavigation.restore(s.composerInput.navigation)) }
+    }
+    var navigationInstance by rememberSaveable { mutableStateOf(s.snapshot?.instanceId) }
+    LaunchedEffect(s.snapshot?.instanceId,s.cacheLocked) {
+        val next=s.snapshot?.instanceId
+        navigation=navigation.bindJournal(navigationInstance,next,s.composerInput.navigation,s.cacheLocked)
+        navigationInstance=next
+        if(next!=null && !s.cacheLocked)s.saveNavigation(navigation)
     }
     val page = navigation.page
     val navigate: (Int) -> Unit = { navigation = navigation.select(it);s.saveNavigation(navigation) }
