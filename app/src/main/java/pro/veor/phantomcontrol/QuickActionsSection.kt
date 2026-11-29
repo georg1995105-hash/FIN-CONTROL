@@ -37,10 +37,6 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
                 },enabled=enabled && catalog!=null && catalog.actions.size<catalog.maxActions && catalog.available.isNotEmpty()) {
                     Text("Создать")
                 }
-                result.analysis?.let { analysis ->
-                Text("Codex · анализ: "+statusLabel(analysis.state),style=MaterialTheme.typography.titleSmall)
-                if(analysis.result.isNotBlank())ChatMarkdown(analysis.result)
-            }
             TextButton(onClick=state::loadQuickActions,enabled=enabled) { Text("Обновить список") }
             }
             if(catalog==null)Text(if(state.busy)"Загрузка…" else "Действия пока не загружены.")

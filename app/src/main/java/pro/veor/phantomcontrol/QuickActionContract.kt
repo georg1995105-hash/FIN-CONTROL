@@ -81,8 +81,13 @@ internal fun JSONObject.quickEditor()=QuickEditorDraft(getBoolean("open"),getStr
 
 internal fun QuickCatalog.json()=JSONObject().put("instance_id",instanceId).put("schema_version",version)
     .put("edit_supported",canEdit).put("steps",JSONArray(available.map{JSONObject().put("id",it).put("title",quickStepNames.getValue(it))}))
-    .put("actions",JSONArray(actions.map{action->JSONObject().put("id",action.id).put("title",action.title).put("steps",JSONArray(action.steps))
-        .apply{action.revision?.let{put("revision",it)};action.settings?.let{put("settings",it.json())}}))
+    .put("actions",JSONArray(actions.map { action ->
+        JSONObject().put("id",action.id).put("title",action.title).put("steps",JSONArray(action.steps))
+            .apply {
+                action.revision?.let { put("revision",it) }
+                action.settings?.let { put("settings",it.json()) }
+            }
+    }))
     .put("limits",JSONObject().put("actions",maxActions).put("steps",maxSteps))
     .put("order",JSONArray(order)).put("layout_revision",layoutRevision?:JSONObject.NULL)
     .put("analysis_profiles",JSONArray(analysisProfiles)).put("scopes",JSONObject().apply{scopes.forEach{(name,steps)->put(name,JSONArray(steps.toList()))}})
