@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'control-qa'))
 from ui_nodes import find_node, focused_editor
+from select_phantom_control_previous import valid_previous
 
 
 def adb(*args, timeout=20):
@@ -85,9 +86,8 @@ def main(candidate):
     upgrade = previous.is_dir()
     if upgrade:
         prior_apk, prior = verified_artifact(previous)
-        if (prior['packageName'] != metadata['packageName'] or prior['certificateSha256'] != metadata['certificateSha256']
-                or prior['versionCode'] >= metadata['versionCode']):
-            raise ValueError('Invalid previous signed version')
+        if not valid_previous(metadata, prior):
+            raise ValueError('Previous signed version is not adjacent')
         adb('install', '-r', str(prior_apk), timeout=120)
         start()
         tap('Графит')
