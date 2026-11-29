@@ -23,6 +23,7 @@ class ControlNavigationTest {
         val settings=ControlNavigation().select(6).select(3)
         assertEquals(settings,settings.bindJournal(null,"new",""))
         assertEquals(settings,settings.bindJournal(null,null,""))
+        assertEquals(ControlNavigation().select(3),settings.bindJournal("old",null,""))
         val dialogs=ControlNavigation().select(2).select(10)
         assertEquals(dialogs,ControlNavigation().bindJournal(null,"cached",dialogs.encode()))
         assertEquals(ControlNavigation(),settings.bindJournal("old","new",""))
@@ -39,6 +40,14 @@ class ControlNavigationTest {
         assertEquals(3,dialogs.select(6).page)
         assertEquals(0,ControlNavigation.restore("0||0,3|2|8|6").select(0).page)
         assertEquals(3,ControlNavigation.restore("0||0,3|2|8|6").page)
+    }
+    @Test fun reportReturnsToItsOriginalPageAndSurvivesProcessRestoration() {
+        for(origin in listOf(ControlNavigation(),ControlNavigation().select(7))) {
+            val report=origin.select(14)
+            assertEquals(origin.tab,report.tab)
+            assertEquals(14,report.page)
+            assertEquals(origin,ControlNavigation.restore(report.encode()).back())
+        }
     }
     @Test fun corruptedOrInvalidSavedStateFallsBackSafely() {
         for (value in listOf("", "9||0|2|8|6", "0||0|2|8|6,99", "0||0|2|8|6,2"))

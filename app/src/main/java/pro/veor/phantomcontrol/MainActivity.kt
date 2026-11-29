@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -701,23 +702,23 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
         if(next!=null && !s.cacheLocked)s.saveNavigation(navigation)
     }
     val page = navigation.page
-    val navigate: (Int) -> Unit = { navigation = navigation.select(it);s.saveNavigation(navigation) }
+    val navigate: (Int) -> Unit = {
+        if(navigation.page==14 && it!=14)s.closeQuickReport()
+        navigation = navigation.select(it);s.saveNavigation(navigation)
+    }
+    val closeReport:()->Unit={s.closeQuickReport();navigation=navigation.back();s.saveNavigation(navigation)}
     val pageState = key(s.snapshot?.instanceId,s.cacheLocked) { rememberSaveableStateHolder() }
-    BackHandler(navigation.canGoBack) { navigation = navigation.back();s.saveNavigation(navigation) }
+    BackHandler(navigation.canGoBack) {
+        if(navigation.page==14)s.closeQuickReport()
+        navigation = navigation.back();s.saveNavigation(navigation)
+    }
     val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.Email,
         Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build,Icons.Filled.Build)
     val hasProjects=s.snapshot?.features?.contains("project_memory_v1")==true
     val hasActions=s.snapshot?.features?.contains("quick_actions_v1")==true
     val railPages=ControlNavigation.roots
-    if(s.quickReportOpen)s.quickResult?.let { result ->
-        AlertDialog(onDismissRequest=s::closeQuickReport,title={Text("Отчёт действия")},text={
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text(statusLabel(result.state))
-                Text("Свежесть наблюдений указана на момент запуска.",style=MaterialTheme.typography.bodySmall)
-                result.reports.forEach { report -> Text(quickStepNames.getValue(report.step),style=MaterialTheme.typography.titleSmall);Text(report.description) }
-                result.analysis?.let{Text("Codex · анализ: "+statusLabel(it.state));if(it.result.isNotBlank())ChatMarkdown(it.result)}
-            }
-        },confirmButton={TextButton(onClick=s::closeQuickReport){Text("Закрыть отчёт")}})
+    LaunchedEffect(s.quickReportOpen,s.quickResult?.id) {
+        if(s.quickReportOpen && s.quickResult!=null)navigate(14)
     }
     // Automatically load each section once per journal/visit. A failed
     // request must not trigger an unbounded retry loop as busy toggles.
@@ -812,7 +813,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 }
                 pageState.SaveableStateProvider(page) {
                     if(page==2) ChatScreen(s,Modifier.weight(1f),{navigate(13)},{navigate(8)},{navigate(1)})
-                    else Body(Modifier.weight(1f),s,page,theme,onTheme,navigate)
+                    else Body(Modifier.weight(1f),s,page,theme,onTheme,navigate,closeReport)
                 }
             }
         }else{
@@ -832,7 +833,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
             }) { padding ->
                 pageState.SaveableStateProvider(page) {
                     if(page==2) ChatScreen(s,Modifier.padding(padding),{navigate(13)},{navigate(8)},{navigate(1)})
-                    else Body(Modifier.padding(padding),s,page,theme,onTheme,navigate)
+                    else Body(Modifier.padding(padding),s,page,theme,onTheme,navigate,closeReport)
                 }
             }
         }
@@ -1019,16 +1020,16 @@ private fun observationTime(value: String): String =
 }
 
 @Composable private fun ActionTile(title:String,subtitle:String,enabled:Boolean=true,onClick:()->Unit) {
-    FilledTonalButton(
-        onClick=onClick,enabled=enabled,
-        modifier=Modifier.fillMaxWidth().heightIn(min=72.dp),
-        shape=RoundedCornerShape(18.dp),
-        contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp)
-    ) {
-        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            Text(title,style=MaterialTheme.typography.titleSmall)
-            Text(subtitle,style=MaterialTheme.typography.bodySmall,maxLines=2,
-                overflow=TextOverflow.Ellipsis)
+    Surface(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth(),
+        shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(Modifier.heightIn(min=56.dp).padding(horizontal=4.dp,vertical=8.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Text(title,style=MaterialTheme.typography.titleSmall)
+                Text(subtitle,style=MaterialTheme.typography.bodySmall,maxLines=2,
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Filled.KeyboardArrowRight,null,Modifier.size(20.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -1160,7 +1161,7 @@ private fun observationTime(value: String): String =
 
 @Composable private fun Body(
     modifier:Modifier,s:ControlState,page:Int,theme:String,
-    onTheme:(String)->Unit,navigate:(Int)->Unit
+    onTheme:(String)->Unit,navigate:(Int)->Unit,onCloseReport:()->Unit
 ) {
     val scroll=rememberScrollState()
     val scope=rememberCoroutineScope()
@@ -1388,9 +1389,11 @@ private fun observationTime(value: String): String =
                 10 -> CodexQuotaCard(snap?.codexUsage,s.stale)
                 11 -> ControlCard("Обновления") { UpdateSection(s) }
                 12 -> AutopilotScreen(s)
+                14 -> QuickReportScreen(s,onCloseReport)
                 13 -> DialogHistoryScreen(s) { navigate(2) }
                 7 -> QuickActionsSection(s,tabletGrid)
                 6 -> {
+                    ControlColumns(tabletGrid,start={
                     ControlCard("Работа") {
                         ActionTile("Новое поручение","Диагностика и доступные исполнители"){navigate(1)}
                         ActionTile("Проекты","Репозитории и области работы"){navigate(5)}
@@ -1399,11 +1402,13 @@ private fun observationTime(value: String): String =
                         ActionTile("Быстрые действия","Создать и упорядочить"){navigate(7)}
                         ActionTile("Автопилот","Полномочия и журнал"){navigate(12)}
                     }
+                    },end={
                     ControlCard("Приложение") {
                         ActionTile("Лимиты и использование","Данные провайдера"){navigate(10)}
                         ActionTile("Настройки","Темы, безопасность, подключение"){navigate(3)}
                         ActionTile("Обновления и подключение","Версия и OTA"){navigate(11)}
                     }
+                    })
                     Text("PHANTOM CONTROL · "+BuildConfig.VERSION_NAME,
                         style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }

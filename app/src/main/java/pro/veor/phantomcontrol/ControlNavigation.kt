@@ -17,7 +17,7 @@ internal data class ControlNavigation(
             })
             return copy(tab = root, previousTabs = (previousTabs + tab).takeLast(16))
         }
-        val owner=ownerTab(destination)
+        val owner=if(destination==14)tab else ownerTab(destination)
         if(owner!=tab)return select(roots[owner]).select(destination)
         if (page == destination) return this
         return copy(stacks = stacks.mapIndexed { i, stack ->
@@ -35,7 +35,7 @@ internal data class ControlNavigation(
     fun bindJournal(previous: String?, next: String?, saved: String, locked: Boolean = false): ControlNavigation = when {
         locked -> ControlNavigation()
         previous == next -> this
-        next == null -> ControlNavigation()
+        next == null -> if(page==3)ControlNavigation().select(3) else ControlNavigation()
         previous == null && saved.isEmpty() -> this
         else -> restore(saved)
     }
@@ -65,8 +65,8 @@ internal data class ControlNavigation(
             // Early source candidates allowed Settings in Home's stack.
             // Retain valid stacks and move the visible legacy child to its owner.
             val visible=stacks[tab].last()
-            val owned=stacks.mapIndexed { i,stack -> stack.filter{ownerTab(it)==i} }
-            val owner=ownerTab(visible)
+            val owned=stacks.mapIndexed { i,stack -> stack.filter{it==14 || ownerTab(it)==i} }
+            val owner=if(visible==14)tab else ownerTab(visible)
             val normalized=ControlNavigation(owner,owned,previous)
             if(visible in roots || normalized.page==visible)normalized else normalized.select(visible)
         }.getOrDefault(ControlNavigation())

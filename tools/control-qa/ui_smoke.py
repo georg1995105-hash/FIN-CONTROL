@@ -632,12 +632,17 @@ try:
         assert len([t for t in server.tasks.values() if t['title']=='Анализ: qa_scope'])==1
     screenshot('28-scoped-quick-analysis')
     node_scrolling('Открыть результат',enabled=True);tap('Открыть результат')
-    node('Отчёт действия');node('Тестовый ответ');tap('Закрыть отчёт')
+    node('Отчёт действия');node_scrolling('Тестовый ответ')
+    assert selected_destination(dump(),'Меню'), 'Report changed its source tab'
+    # The report itself, not just its launcher, survives a cold offline process.
     with server.lock:server.online=False
     adb('shell','am','force-stop',PKG);start()
-    node_scrolling('qa_scope',reverse=True)
+    node('Отчёт действия');node_scrolling('Тестовый ответ');screenshot('29-offline-quick-report')
+    node_scrolling('Закрыть отчёт',reverse=True,enabled=True);tap('Закрыть отчёт')
+    node_scrolling('Ваши проверки',reverse=True)
     node_scrolling('Открыть результат',enabled=True);tap('Открыть результат')
-    node('Отчёт действия');node('Тестовый ответ');screenshot('29-offline-quick-report');tap('Закрыть отчёт')
+    node('Отчёт действия');node_scrolling('Тестовый ответ')
+    node_scrolling('Закрыть отчёт',reverse=True,enabled=True);tap('Закрыть отчёт')
     with server.lock:server.online=True
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     # The owner switch is durable and journal-bound. Fixture repairs no services.

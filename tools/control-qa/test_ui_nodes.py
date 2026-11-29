@@ -21,6 +21,12 @@ class UiNodesTests(unittest.TestCase):
         self.assertEqual(find_node(root,'Отправить',True).get('bounds'),'[4,5][6,7]')
         root.remove(root.findall('node')[3])
         self.assertIsNone(find_node(root,'Отправить',True))
+    def test_clipped_parent_is_not_a_safe_tap_even_when_its_label_is_visible(self):
+        root=ET.fromstring('<hierarchy><node bounds="[0,0][100,100]">\n          <node clickable="true" enabled="true" bounds="[0,60][100,120]">\n            <node text="Настройки" enabled="true" bounds="[10,70][90,90]"/>\n          </node></node></hierarchy>')
+        self.assertIsNotNone(find_node(root,'Настройки'))
+        self.assertIsNone(find_node(root,'Настройки',True))
+        root.find('node').set('bounds','[0,0][100,130]')
+        self.assertIsNotNone(find_node(root,'Настройки',True))
     def test_editor_requires_exact_focus_and_text(self):
         root=self.root()
         self.assertIsNotNone(focused_editor(root,'qa_unrelated'))
