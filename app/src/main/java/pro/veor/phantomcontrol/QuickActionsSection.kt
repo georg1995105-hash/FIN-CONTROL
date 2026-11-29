@@ -1,6 +1,8 @@
 package pro.veor.phantomcontrol
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
@@ -10,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
@@ -130,5 +133,42 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
             confirmButton={TextButton(onClick={state.deleteQuickAction(id);deleteId=null},
                 enabled=enabled){Text("Удалить")}},
             dismissButton={TextButton(onClick={deleteId=null}){Text("Отмена")}})
+    }
+}
+
+
+/** Home shortcuts execute saved, server-advertised read-only actions, not navigation placeholders. */
+@Composable
+internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
+    val catalog = state.quickCatalog
+    val enabled = state.connected && !state.stale && !state.busy &&
+        !state.storageDamaged && !state.cacheLocked
+    ControlCard("Мои действия", "Готовые проверки без расходования квот ИИ") {
+        val actions = catalog?.actions.orEmpty()
+        if (actions.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                actions.chunked((actions.size + 1) / 2).forEach { entries ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        entries.forEach { action ->
+                            OutlinedButton(
+                                onClick = {
+                                    state.runQuickAction(action.id)
+                                    showActions()
+                                },
+                                enabled = enabled,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.widthIn(min = 132.dp, max = 224.dp)
+                            ) {
+                                Text(action.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Text(if (catalog == null) "Список действий недоступен." else "Создайте свои проверки.")
+        }
+        TextButton(onClick = showActions) { Text("Настроить действия") }
     }
 }

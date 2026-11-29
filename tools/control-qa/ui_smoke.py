@@ -289,9 +289,13 @@ try:
         assert server.quick_save_ids[0]==server.quick_save_ids[1]
     tap('Обновить список')
     node('qa_health')
+    # The saved shortcut on Home must execute the real authenticated read-only
+    # action and open its result, not just navigate to an empty section.
+    tap('Главная')
+    node_scrolling('qa_health',enabled=True)
     with server.lock:
         server.fail_history_after_run_once=True
-    tap('Выполнить')
+    tap('qa_health')
     node('Результат проверки')
     node('Ответ по запуску получен, но историю обновить не удалось. Нажмите «Обновить список».')
     node('Наблюдение актуально. Сервисов: 1; ошибок: 1; нестабильных: 0. Статус: есть отказы.')

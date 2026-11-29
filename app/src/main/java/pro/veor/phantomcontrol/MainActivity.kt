@@ -457,13 +457,13 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     LaunchedEffect(page,hasProjects,hasActions,s.connected,s.stale,s.busy) {
         val journal=s.snapshot?.instanceId
         if(page!=5 || !hasProjects || !s.connected || s.stale) projectAutoLoad=null
-        if(page!=7 || !hasActions || !s.connected || s.stale) quickAutoLoad=null
+        if(page !in setOf(0,7) || !hasActions || !s.connected || s.stale) quickAutoLoad=null
         if(!s.busy && s.connected && !s.stale && journal!=null) {
             if(page==5 && hasProjects && s.projects.isEmpty() && projectAutoLoad!=journal) {
                 projectAutoLoad=journal
                 s.loadProjects()
             }
-            if(page==7 && hasActions && s.quickCatalog==null && quickAutoLoad!=journal) {
+            if(page in setOf(0,7) && hasActions && s.quickCatalog==null && quickAutoLoad!=journal) {
                 quickAutoLoad=journal
                 s.loadQuickActions()
             }
@@ -898,6 +898,8 @@ private fun observationTime(value: String): String =
                         if(snap?.features?.contains("codex_usage_v1")==true)
                             CodexQuotaCard(snap.codexUsage,s.stale)
                     }
+                    if(s.connected && snap?.features?.contains("quick_actions_v1")==true)
+                        HomeQuickActions(s) { navigate(7) }
                     if(s.connected) ControlCard("Быстрый доступ") {
                         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             Box(Modifier.weight(1f)){
