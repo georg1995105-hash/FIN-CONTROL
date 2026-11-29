@@ -193,8 +193,18 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
                         }, label = { Text(path.substringAfterLast('/')) }, enabled = canRequest)
                 }
             }
+            if (state.developmentNeedsReview) {
+                Text("Предыдущее поручение отклонено сервером. Новый вызов Codex остановлен до проверки.",
+                    color = MaterialTheme.colorScheme.error)
+            } else if (state.hasPendingDevelopment(project.id)) {
+                Text("Отправка предыдущего поручения не подтверждена. Исходный ID сохранён.")
+                OutlinedButton(onClick = state::retryPendingDevelopment, enabled = canRequest) {
+                    Text("Повторить безопасно с тем же ID")
+                }
+            }
             Button(onClick = { state.submitDevelopment(project.id, profile, request, selectedPaths) },
-                enabled = canRequest && profile.isNotBlank() && request.isNotBlank() &&
+                enabled = canRequest && !state.developmentNeedsReview &&
+                    !state.hasPendingDevelopment(project.id) && profile.isNotBlank() && request.isNotBlank() &&
                     selectedPaths.isNotEmpty() && selectedPaths.size <= 6) {
                 Text("Поручить разработку")
             }

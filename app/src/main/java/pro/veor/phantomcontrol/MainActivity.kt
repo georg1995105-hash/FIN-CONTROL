@@ -106,6 +106,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var developmentJobs by mutableStateOf<List<DevelopmentJob>>(emptyList());private set
     var developmentReceipt by mutableStateOf<DevelopmentReceipt?>(null);private set
     private var pendingDevelopment:DevelopmentRequest?=null
+    var developmentNeedsReview by mutableStateOf(false);private set
     private var developmentJournal:String?=null
     var projectPage by mutableStateOf<ProjectPage?>(null);private set
     var projectDecisionSaved by mutableIntStateOf(0);private set
@@ -165,6 +166,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             updateChecked=false
         }
         pendingDevelopment=v.developmentPending?.draft
+        developmentNeedsReview=v.developmentPending?.blocked==true
         val composer=v.composer
         if(snap==null||composer==null){
             chatParent=null;pendingChat=null;missingChatParent=false;eventTaskId=null;historyKind=null
@@ -358,6 +360,16 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             try{developmentJobs=repository.developmentJobs()}
             catch(e:CancellationException){throw e}
             catch(_:Exception){error="Поручение принято. Список задач обновить не удалось."}
+        }
+    }
+    fun hasPendingDevelopment(project:String):Boolean = pendingDevelopment?.project==project
+    fun retryPendingDevelopment() {
+        val pending=pendingDevelopment ?: return
+        if(busy || stale || !connected || developmentNeedsReview ||
+            snapshot?.features?.contains("project_development_v1")!=true)return
+        runWork {
+            developmentReceipt=repository.submitDevelopment(pending)
+            developmentJobs=repository.developmentJobs()
         }
     }
     fun loadQuickActions() {

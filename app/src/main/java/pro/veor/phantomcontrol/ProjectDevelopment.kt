@@ -71,7 +71,8 @@ internal fun DevelopmentRequest.jsonBody(instance: String): JSONObject {
 
 
 /** Keep an uncertain development request bound to the exact server journal. */
-internal data class PendingDevelopment(val instanceId: String, val draft: DevelopmentRequest) {
+internal data class PendingDevelopment(val instanceId: String, val draft: DevelopmentRequest,
+    val blocked: Boolean = false) {
     init {
         require(UUID.fromString(instanceId).toString() == instanceId)
         draft.validate()
@@ -80,6 +81,7 @@ internal data class PendingDevelopment(val instanceId: String, val draft: Develo
 
 internal fun PendingDevelopment.offlineJson(): JSONObject =
     JSONObject().put("instance_id", instanceId).put("body", draft.jsonBody(instanceId))
+        .put("blocked", blocked)
 
 internal fun JSONObject.readPendingDevelopment(): PendingDevelopment {
     val instance = getString("instance_id")
@@ -89,5 +91,5 @@ internal fun JSONObject.readPendingDevelopment(): PendingDevelopment {
     val draft = DevelopmentRequest(body.getString("request_id"), body.getString("project_id"),
         body.getString("base"), body.getString("profile"), body.getString("request"),
         List(rawPaths.length()) { rawPaths.getString(it) })
-    return PendingDevelopment(instance, draft)
+    return PendingDevelopment(instance, draft, optBoolean("blocked", false))
 }

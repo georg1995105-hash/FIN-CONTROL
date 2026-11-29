@@ -51,7 +51,11 @@ internal class ControlRepository private constructor(private val context:Context
         if(record!=r)try{store.write(r);record=r}catch(e:Exception){damaged=true;fresh=false;publish();throw e}
         publish()
     }
-    private fun needsSync(r:LocalRecord)=r.pending.any{it.sendable||it.acknowledged&&!it.blocked&&r.snapshot?.features?.contains("task_lookup_v1")==true}
+    private fun needsSync(r:LocalRecord):Boolean =
+        r.pending.any{it.sendable||it.acknowledged&&!it.blocked&&r.snapshot?.features?.contains("task_lookup_v1")==true} ||
+        (r.developmentPending?.blocked==false &&
+            r.developmentPending.instanceId==r.snapshot?.instanceId &&
+            r.snapshot?.features?.contains("project_development_v1")==true)
     private fun schedule(){
         val r=record?:return
         if(damaged||r.client()==null||!needsSync(r))return
@@ -123,6 +127,21 @@ internal class ControlRepository private constructor(private val context:Context
                 }
             }
             if(sent)applyRemote(client.snapshot(checkNotNull(record).lookupIds()))
+            // This submission always reuses the originally encrypted request ID.
+            // A lost HTTP response must never create a second Codex invocation.
+            val development=checkNotNull(record).developmentPending
+            if (development!=null && !development.blocked &&
+                development.instanceId==checkNotNull(record).snapshot?.instanceId &&
+                checkNotNull(record).snapshot?.features?.contains("project_development_v1")==true) {
+                try {
+                    client.submitDevelopment(development.instanceId,development.draft)
+                    save(checkNotNull(record).copy(developmentPending=null))
+                } catch(e:ApiHttpException) {
+                    if(e.status in 400..499 && e.status !in listOf(401,408,429)){
+                        save(checkNotNull(record).copy(developmentPending=development.copy(blocked=true)))
+                    } else throw e
+                }
+            }
             fresh=true;publish()
             return needsSync(checkNotNull(record))
         }catch(e:Exception){
@@ -228,12 +247,20 @@ internal class ControlRepository private constructor(private val context:Context
     suspend fun submitDevelopment(request: DevelopmentRequest) = capabilityRequest("project_development_v1") { client, instance ->
         val pending=PendingDevelopment(instance,request)
         val old=checkNotNull(record)
-        require(old.developmentPending == null || old.developmentPending == pending) {
-            "Неопределённый результат предыдущего поручения. Сначала проверьте историю задач."
+        require(old.developmentPending == null ||
+                (old.developmentPending.draft == request &&
+                 old.developmentPending.instanceId == instance && !old.developmentPending.blocked)) {
+            "Предыдущее поручение требует проверки; новый ID не создаётся."
         }
-        // Persist the exact request ID and journal identity before the first network write.
+        // Save the fixed request ID before sending or scheduling anything.
         save(old.copy(developmentPending=pending))
-        val receipt=client.submitDevelopment(instance,request)
+        schedule()
+        val receipt=try { client.submitDevelopment(instance,request) }
+        catch(e:ApiHttpException){
+            if(e.status in 400..499 && e.status !in listOf(401,408,429))
+                save(checkNotNull(record).copy(developmentPending=pending.copy(blocked=true)))
+            throw e
+        }
         save(checkNotNull(record).copy(developmentPending=null))
         receipt
     }
