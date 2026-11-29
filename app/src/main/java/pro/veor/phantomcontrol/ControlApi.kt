@@ -140,6 +140,36 @@ class ControlApi private constructor(origin: String, internal val token: String?
         require(reply.getString("instance_id") == instance && reply.getString("project_id") == draft.projectId &&
             reply.getString("request_id") == id)
     }
+    internal fun quickCatalog(instance: String): QuickCatalog =
+        request("/v1/actions").quickCatalog(instance)
+
+    internal fun quickHistory(instance: String): List<QuickRunHistory> =
+        request("/v1/actions/history", JSONObject().put("instance_id", instance)).quickHistory(instance)
+
+    internal fun quickSave(instance: String, id: String, title: String, steps: List<String>) {
+        canonicalQuickId(id)
+        require(title.isNotBlank() && title.length <= 80 && steps.isNotEmpty() &&
+                steps.size <= 4 && steps.distinct().size == steps.size &&
+                steps.all { it in quickStepNames })
+        val result = request("/v1/actions/save", JSONObject().put("instance_id", instance)
+            .put("id", id).put("title", title).put("steps", JSONArray(steps)))
+        require(result.getString("id") == id && result.getBoolean("saved"))
+    }
+
+    internal fun quickDelete(instance: String, id: String): Boolean {
+        canonicalQuickId(id)
+        val reply = request("/v1/actions/delete", JSONObject().put("instance_id", instance).put("id", id))
+        require(reply.getString("id") == id)
+        return reply.getBoolean("deleted")
+    }
+
+    internal fun quickRun(instance: String, id: String, actionId: String): QuickRunResult {
+        canonicalQuickId(id)
+        canonicalQuickId(actionId)
+        return request("/v1/actions/run", JSONObject().put("instance_id", instance)
+            .put("id", id).put("action_id", actionId)).quickRun(id)
+    }
+
     internal fun availableUpdate() = request("/v1/updates/manifest").readUpdate()
 
     internal fun downloadUpdate(update: AppUpdate, file: File) {
