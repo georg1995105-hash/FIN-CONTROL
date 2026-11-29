@@ -22,7 +22,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: phantom-control-signed-candidate
-          run-id: '46283802050'
+          run-id: '46287200772'
           github-token: ${{ github.token }}
           path: candidate
       - name: Verify the original APK without rebuilding or resigning
@@ -30,9 +30,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
           python3 -B tools/verify_phantom_control_release.py candidate/phantom-control.apk \
             --build-tools "$ANDROID_HOME/build-tools/35.0.0" \
-            --expected-sha256 cd5be7c760d9c9c62380135dd87729a96d1900c57bb9118a7761b694ab6c478e \
+            --expected-sha256 b6a26375326e5968635d9b59a03ab35f604d360d82fbd69e19a001ccee493cbe \
             --certificate-sha256 95492ab0b868d7e32547506caca265723613d61404262a7ba1670ad9615179d9 \
-            --version-code 26 --version-name 1.0.1
+            --version-code 27 --version-name 1.0.2
       - name: Preflight owner acceptance access before booting an emulator
         env:
           PC_ACCEPTANCE_ENDPOINT: ${{ vars.PC_ACCEPTANCE_ENDPOINT }}
