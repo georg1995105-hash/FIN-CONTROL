@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -377,7 +378,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         }
     }
 }
-private val titles=listOf("Главная","Задачи","Чат","Настройки","Автопилот","Проекты")
+private val titles=listOf("Главная","Задачи","Чат","Настройки","Автопилот","Проекты","Меню","Быстрые действия")
 private fun statusLabel(value:String)=when(value){
     "ok"->"Работает";"degraded"->"Нестабильно";"failed"->"Ошибка";"unknown"->"Не проверено"
     "queued"->"В очереди";"running"->"Выполняется";"succeeded"->"Завершено";"needs_review"->"Требуется проверка"
@@ -417,12 +418,17 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
     var page by rememberSaveable { mutableIntStateOf(0) }
     BackHandler(page!=0){page=0}
-    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.Email,Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build)
+    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.Email,
+        Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build)
     val hasProjects=s.snapshot?.features?.contains("project_memory_v1")==true
-    val availableTitles=if(hasProjects)titles else titles.dropLast(1)
-    LaunchedEffect(page,hasProjects,s.connected,s.stale) {
+    val hasActions=s.snapshot?.features?.contains("quick_actions_v1")==true
+    val railPages=listOf(0,1,2,3,4)+ (if(hasProjects)listOf(5)else emptyList())+
+        (if(hasActions)listOf(7)else emptyList())
+    LaunchedEffect(page,hasProjects,hasActions,s.connected,s.stale) {
         if (page==5 && hasProjects && s.projects.isEmpty()) s.loadProjects()
-        if (page==5 && !hasProjects && !s.busy) page=0
+        if (page==7 && hasActions && s.quickCatalog==null) s.loadQuickActions()
+        if (page==5 && !hasProjects && !s.busy) page=6
+        if (page==7 && !hasActions && !s.busy) page=6
     }
     val historyKind=s.historyKind
     if(historyKind!=null){
@@ -481,23 +487,30 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()){
         if(maxWidth>=700.dp){
             Row(Modifier.fillMaxSize()){
-                NavigationRail { availableTitles.forEachIndexed{i,t->NavigationRailItem(page==i,{page=i},{Icon(icons[i],t)},label={Text(t)})} }
+                NavigationRail {
+                    railPages.forEach { id ->
+                        NavigationRailItem(selected=page==id, onClick={page=id},
+                            icon={Icon(icons[id],titles[id])},label={Text(titles[id])})
+                    }
+                }
                 Body(Modifier.weight(1f),s,page,theme,onTheme,{page=it})
             }
         }else{
-            val compact = availableTitles.size == 6 && maxWidth < 420.dp
+            // Four stable destinations avoid cramped labels and tiny touch targets
+            // on narrow phones. Remaining sections stay one tap away in Menu.
+            val mainPages=listOf(0,1,2,6)
             Scaffold(bottomBar={
                 NavigationBar {
-                    availableTitles.forEachIndexed { i, title ->
-                        NavigationBarItem(page==i, { page=i }, { Icon(icons[i], title) }, label={
-                            Text(title, maxLines=1, softWrap=false, overflow=TextOverflow.Ellipsis,
-                                style=if(compact) MaterialTheme.typography.labelSmall.copy(fontSize=10.sp,letterSpacing=0.sp)
-                                      else MaterialTheme.typography.labelMedium)
-                        })
+                    mainPages.forEach { id ->
+                        NavigationBarItem(
+                            selected=if(id==6) page !in 0..2 else page==id,
+                            onClick={page=id},
+                            icon={Icon(icons[id],titles[id])},
+                            label={Text(titles[id],maxLines=1,softWrap=false)})
                     }
                 }
-            }){
-                Body(Modifier.padding(it),s,page,theme,onTheme,{page=it})
+            }) { padding ->
+                Body(Modifier.padding(padding),s,page,theme,onTheme,{page=it})
             }
         }
     }
@@ -632,6 +645,22 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 Button(onClick={navigate(1)},enabled=snap?.capabilities?.any{it.kind=="diagnose"}==true){Text("Перейти к диагностике")}
             }
             5 -> ProjectsScreen(s)
+            7 -> QuickActionsSection(s)
+            6 -> {
+                Text("Разделы управления",style=MaterialTheme.typography.titleLarge)
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick={navigate(3)}){Text("Настройки и подключение")}
+                        TextButton(onClick={navigate(4)}){Text("Автопилот и состояние")}
+                        if(snap?.features?.contains("project_memory_v1")==true)
+                            TextButton(onClick={navigate(5)}){Text("Проекты и решения")}
+                        if(snap?.features?.contains("quick_actions_v1")==true)
+                            TextButton(onClick={navigate(7)}){Text("Быстрые действия")}
+                    }
+                }
+                Text("Все операции доступны также с планшета через боковое меню.",
+                    style=MaterialTheme.typography.bodySmall)
+            }
             3 -> {
                 Text("Сервер управления")
                 OutlinedTextField(s.origin,{s.origin=it},Modifier.fillMaxWidth(),label={Text("HTTPS-адрес")},singleLine=true,enabled=!s.busy&&!s.connected&&!s.hasLocalData&&!s.storageDamaged)
