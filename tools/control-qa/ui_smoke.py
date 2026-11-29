@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from fixture import Fixture
 from device_rotation import verify_both_orientations
 from ui_nodes import find_node, focused_editor
-from screen_pixels import pixel_rgb
+from screen_pixels import tablet_light_colors
 
 PKG='pro.veor.phantomcontrol'
 OUT=pathlib.Path('control-qa-evidence')
@@ -225,11 +225,10 @@ try:
     if form_factor=='tablet':
         # Regression gate: missing root Surface previously showed the dark
         # Android window behind a light MaterialTheme, making text unreadable.
-        bg=pixel_rgb(adb('exec-out','screencap',timeout=40),
-                     width//2,height//2,width=width,height=height)
-        assert bg in ((242,244,245),(234,237,238)), (
-            f'Wrong tablet palette background/card in light auto theme: {bg}')
-        (OUT/'tablet-background.txt').write_text(f'light auto: {bg}\n')
+        gutter,panel=tablet_light_colors(adb('exec-out','screencap',timeout=40),width=width,height=height)
+        assert gutter=={(242,244,245)} and panel=={(234,237,238)}, (
+            f'Wrong tablet palette in light auto theme, gutter {gutter}, first panel {panel}')
+        (OUT/'tablet-background.txt').write_text(f'light auto: gutter {gutter}, first panel {panel}\n')
     node('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.')
     tap('Подключение')
     enter('HTTPS-адрес','https://10.0.2.2:38443/phantom-control/')
@@ -250,6 +249,7 @@ try:
     node('Квоты ChatGPT');node('Обычное использование приостановлено');node('5 часов · использовано 54%')
     screenshot('12-usage')
     section('Проекты');tap('Тестовый проект');node('История решений');node('Записей пока нет.')
+    tap('Новое решение')
     enter('Решение','qa_decision')
     enter('Обоснование','qa_reason')
     tap('Записать решение')
@@ -270,6 +270,16 @@ try:
     with server.lock:
         assert len(server.quick_actions)==1
         assert len(server.quick_save_ids)==1
+    # The server saved the definition and the app did not receive its reply.
+    # Relaunch a new process, re-enter the same inputs, and retry the operation.
+    adb('shell','am','force-stop',PKG);start()
+    if find_node(dump(),'Новое быстрое действие') is not None:
+        tap('Отмена')
+    section('Быстрые действия')
+    tap('Создать')
+    enter('Название','qa_health')
+    tap('Состояние сервисов')
+    with server.lock:
         server.fail_catalog_after_save_once=True
     tap('Сохранить')
     node('Быстрое действие сохранено, но список не обновился. Нажмите «Обновить список».')
@@ -289,8 +299,21 @@ try:
         assert len(server.quick_runs)==1
         assert next(iter(server.quick_runs.values()))['state']=='succeeded'
     tap('Обновить список')
-    node('Последние запуски')
+    node_scrolling('Последние запуски')
     screenshot('14-quick-actions')
+    with server.lock:
+        saved_run_id, saved_run = next(iter(server.quick_runs.items()))
+        saved_run = dict(saved_run)
+    node_scrolling('Удалить',reverse=True,enabled=True)
+    tap('Удалить')
+    node('Удалить действие?')
+    tap('Удалить')
+    node_scrolling('Сохранённых действий пока нет.',reverse=True)
+    node_scrolling('Удалённое действие — завершено')
+    with server.lock:
+        assert not server.quick_actions, 'Deleted action is still in the server catalog'
+        assert server.quick_runs == {saved_run_id: saved_run}, 'Deleting an action changed its server history'
+    screenshot('18-action-deleted-history-retained')
     tap('Главная')
     node_scrolling('Тест платежей');node('Ошибка')
     screenshot('01-home-failure')
@@ -474,7 +497,7 @@ try:
     screenshot('03-revoked')
     adb('shell','am','force-stop',PKG);start()
     node('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.')
-    (OUT/'result.txt').write_text('PASS: actual Android UI; phone/tablet navigation, both orientations, four themes, chat keyboard, authenticated quick actions, invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
+    (OUT/'result.txt').write_text('PASS: actual Android UI; phone/tablet navigation, both orientations, four themes, chat keyboard, authenticated quick actions with retained history after deletion, invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
     print((OUT/'result.txt').read_text())
 except Exception:
     screenshot('failure')

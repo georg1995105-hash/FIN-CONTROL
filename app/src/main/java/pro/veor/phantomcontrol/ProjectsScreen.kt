@@ -4,15 +4,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
@@ -23,6 +26,7 @@ private val repositoryPath = Regex("[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,100}")
 internal fun ProjectsScreen(state: ControlState, wide: Boolean) {
     val canRequest = state.connected && !state.stale && !state.busy
     val selected = state.selectedProject
+    var editing by rememberSaveable(selected?.id) { mutableStateOf(false) }
     ControlColumns(wide, start = {
         ControlCard("Репозитории") {
             if (state.projects.isEmpty()) {
@@ -43,10 +47,10 @@ internal fun ProjectsScreen(state: ControlState, wide: Boolean) {
         if (selected != null) RepositoryLinks(selected)
     }, end = {
         if (selected != null) {
-            DecisionHistory(state, canRequest)
-            DecisionEditor(state, selected, canRequest)
+            DecisionHistory(state, canRequest) { editing = true }
         }
     })
+    if (editing && selected != null) DecisionEditor(state, selected, canRequest) { editing = false }
 }
 
 @Composable
@@ -74,9 +78,10 @@ private fun RepositoryLinks(project: Project) {
 }
 
 @Composable
-private fun DecisionHistory(state: ControlState, canRequest: Boolean) {
+private fun DecisionHistory(state: ControlState, canRequest: Boolean, onCreate: () -> Unit) {
     val page = state.projectPage
     ControlCard("История решений") {
+        FilledTonalButton(onClick = onCreate, enabled = canRequest) { Text("Новое решение") }
         if (page?.decisions?.isEmpty() == true) Text("Записей пока нет.")
         page?.decisions.orEmpty().forEach { decision ->
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp)) {
@@ -99,23 +104,37 @@ private fun DecisionHistory(state: ControlState, canRequest: Boolean) {
 }
 
 @Composable
-private fun DecisionEditor(state: ControlState, project: Project, canRequest: Boolean) {
-    var title by rememberSaveable(project.id, state.projectDecisionSaved) { mutableStateOf("") }
-    var detail by rememberSaveable(project.id, state.projectDecisionSaved) { mutableStateOf("") }
-    var revision by rememberSaveable(project.id, state.projectDecisionSaved) { mutableStateOf("") }
-    ControlCard("Новое решение") {
-        OutlinedTextField(title, { if (it.length <= 160) title = it }, Modifier.fillMaxWidth(),
-            singleLine = true, label = { Text("Решение") }, enabled = canRequest)
-        OutlinedTextField(detail, { if (it.length <= 4000) detail = it }, Modifier.fillMaxWidth(),
-            maxLines = 4, label = { Text("Обоснование") }, enabled = canRequest)
-        OutlinedTextField(revision, { if (it.length <= 40) revision = it }, Modifier.fillMaxWidth(),
-            singleLine = true, label = { Text("SHA коммита (необязательно)") }, enabled = canRequest)
-        Button(onClick = {
-            state.writeProjectDecision(DecisionDraft(project.id, title.trim(), detail.trim(), revision.ifBlank { null }))
-        }, modifier = Modifier.align(Alignment.End),
-            enabled = canRequest && title.isNotBlank() && detail.isNotBlank() &&
-                (revision.isEmpty() || revisionPattern.matches(revision))) {
-            Text("Записать решение")
-        }
+private fun DecisionEditor(state: ControlState, project: Project, canRequest: Boolean, onClose: () -> Unit) {
+    var title by rememberSaveable(project.id) { mutableStateOf("") }
+    var detail by rememberSaveable(project.id) { mutableStateOf("") }
+    var revision by rememberSaveable(project.id) { mutableStateOf("") }
+    var attempted by rememberSaveable(project.id) { mutableStateOf(false) }
+    val initialSaves = rememberSaveable(project.id) { state.projectDecisionSaved }
+    LaunchedEffect(state.projectDecisionSaved) {
+        if (state.projectDecisionSaved > initialSaves) onClose()
     }
+    AlertDialog(
+        onDismissRequest = { if (!state.busy) onClose() },
+        title = { Text("Новое решение") },
+        text = {
+            Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { if (it.length <= 160) title = it }, Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Решение") }, enabled = canRequest)
+                OutlinedTextField(detail, { if (it.length <= 4000) detail = it }, Modifier.fillMaxWidth(),
+                    maxLines = 4, label = { Text("Обоснование") }, enabled = canRequest)
+                OutlinedTextField(revision, { if (it.length <= 40) revision = it }, Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("SHA коммита (необязательно)") }, enabled = canRequest)
+                if (attempted) state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                attempted = true
+                state.writeProjectDecision(DecisionDraft(project.id, title.trim(), detail.trim(), revision.ifBlank { null }))
+            }, enabled = canRequest && title.isNotBlank() && detail.isNotBlank() &&
+                (revision.isEmpty() || revisionPattern.matches(revision))) { Text("Записать решение") }
+        },
+        dismissButton = { TextButton(onClick = onClose, enabled = !state.busy) { Text("Отмена") } },
+    )
 }

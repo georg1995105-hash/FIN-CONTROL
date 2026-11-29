@@ -116,8 +116,6 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     private var composerJournal:String?=null
     private var projectJournal:String?=null
     private var quickJournal:String?=null
-    private var unresolvedQuickRun:Pair<String,String>?=null
-    private var pendingQuickSave:PendingQuickSave?=null
     private var pendingDecision:Pair<String, DecisionDraft>?=null
     init {
         viewModelScope.launch { repository.state.collect{applyLocal(it)} }
@@ -138,7 +136,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             projectJournal=instance
         }
         if (!v.connected || quickJournal!=instance || snap?.features?.contains("quick_actions_v1")!=true) {
-            quickCatalog=null;quickHistory=emptyList();quickResult=null;unresolvedQuickRun=null;pendingQuickSave=null
+            quickCatalog=null;quickHistory=emptyList();quickResult=null
             quickJournal=instance
         }
         if (!v.connected || snap?.features?.contains("ota_candidate_v1") != true) {
@@ -323,15 +321,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     fun saveQuickAction(title:String,steps:List<String>) {
         if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
-        val attempt=try {
-            prepareQuickSave(pendingQuickSave,title,steps,quickStepNames.keys)
-        } catch (_:IllegalArgumentException) { return }
-        // A network timeout is not proof of failure. Keep the same request ID
-        // for the same definition until the server confirms the save.
-        pendingQuickSave=attempt
         runWork {
-            repository.quickSave(attempt.id,attempt.title,attempt.steps)
-            pendingQuickSave=null
+            repository.quickSave(title,steps)
             quickSavesConfirmed++
             refreshQuickCatalogAfterMutation(
                 "Быстрое действие сохранено, но список не обновился. Нажмите «Обновить список».")
@@ -347,11 +338,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     fun runQuickAction(actionId:String) {
         if(busy||!connected||stale||quickCatalog?.actions?.none{it.id==actionId}!=false)return
-        val id=unresolvedQuickRun?.takeIf{it.first==actionId}?.second?:UUID.randomUUID().toString()
-        unresolvedQuickRun=actionId to id
         runWork {
-            quickResult=repository.quickRun(id,actionId)
-            unresolvedQuickRun=null
+            quickResult=repository.quickRun(actionId)
             try { quickHistory=repository.quickHistory() }
             catch(e:CancellationException) { throw e }
             catch(_:Exception) {
@@ -526,8 +514,13 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 Text("Состояние при получении: "+statusLabel(events.state))
                 if(events.events.isEmpty())Text("Записи отсутствуют.")
                 events.events.forEach{event->
-                    Text(statusLabel(event.state))
-                    Text(java.time.Instant.ofEpochSecond(event.at.toLong()).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")),style=MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Text(statusLabel(event.state),Modifier.weight(1f),
+                            style=MaterialTheme.typography.bodyMedium)
+                        Text(formatQuotaTime(event.at.toLong()),style=MaterialTheme.typography.labelSmall,
+                            color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }},
@@ -764,6 +757,7 @@ private fun observationTime(value: String): String =
             if(local==null&&s.snapshot?.features?.contains("task_events_v1")==true)
                 TextButton(onClick={s.openEvents(t)},enabled=s.canOpenEvents(t)){Text("Этапы")}
         }
+        if(t.state=="running") LinearProgressIndicator(Modifier.fillMaxWidth())
         if(isChat && t.result.isNotBlank()) {
             ChatBubble(t.result,false,Modifier.align(Alignment.Start).padding(end=24.dp))
         } else if(t.result.isNotBlank()) {
@@ -844,7 +838,7 @@ private fun observationTime(value: String): String =
                         if(snap?.features?.contains("codex_usage_v1")==true)
                             CodexQuotaCard(snap.codexUsage,s.stale)
                     }
-                    ControlCard("Быстрый доступ") {
+                    if(s.connected) ControlCard("Быстрый доступ") {
                         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             Box(Modifier.weight(1f)){
                                 ActionTile("Спросить ИИ","Новый вопрос или продолжение",s.connected){navigate(2)}
@@ -863,16 +857,12 @@ private fun observationTime(value: String): String =
                             }
                         }
                     }
-                    if(tabletGrid&&snap!=null) {
-                        Row(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-                            Box(Modifier.weight(1f)){DashboardTasks(s,snap,navigate)}
-                            Box(Modifier.weight(1f)){DashboardInfra(s,snap,navigate)}
-                        }
-                    } else {
-                        DashboardTasks(s,snap,navigate)
-                        if(snap!=null)DashboardInfra(s,snap,navigate)
+                    if(snap!=null) {
+                        ControlColumns(tabletGrid,
+                            start={DashboardTasks(s,snap,navigate)},
+                            end={DashboardInfra(s,snap,navigate)})
+                        DashboardRecent(snap,navigate)
                     }
-                    if(snap!=null)DashboardRecent(snap,navigate)
                 }
                 1,2 -> {
                     val isChat=page==2

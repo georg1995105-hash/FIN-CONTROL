@@ -62,7 +62,8 @@ internal data class ComposerState(val texts:DraftTexts=DraftTexts(),val parentId
 }
 internal data class LocalRecord(
     val origin:String,val token:String?,val expiresAt:Long,val snapshot:Snapshot?,
-    val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState(),val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList()
+    val pending:List<PendingRequest> = emptyList(),val locked:Boolean=false,val composer:ComposerState=ComposerState(),val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList(),
+    val quickSave: PendingQuickSave? = null, val quickRuns: Map<String,String> = emptyMap(),
 ) {
     fun lookupIds():List<String> = (pending.map{it.id}+listOfNotNull(composer.pendingId)).distinct()
     override fun toString()="LocalRecord(redacted)"
@@ -132,8 +133,14 @@ private fun CachedTaskEvents.json()=JSONObject().put("after",after).put("id",pag
 private fun JSONObject.cachedEvents()=CachedTaskEvents(getLong("after"),TaskEventPage(getString("id"),getString("state"),
     getJSONArray("events").objects().map{TaskEvent(it.getLong("seq"),it.getString("state"),it.getDouble("at"))},
     getLong("next"),getBoolean("more"))).validate()
+private fun PendingQuickSave.json() = JSONObject().put("id", id).put("title", title).put("steps", JSONArray(steps))
+private fun JSONObject.pendingQuickSave(): PendingQuickSave = prepareQuickSave(
+    null, getString("title"), getJSONArray("steps").strings(), quickStepNames.keys,
+) { getString("id") }
+
 private fun LocalRecord.json()=JSONObject().put("version",1).put("origin",origin).put("token",token?:JSONObject.NULL).put("expires",expiresAt)
     .put("snapshot",snapshot?.json()?:JSONObject.NULL).put("pending",array(pending.map{it.json()})).put("locked",locked).put("composer",composer.json()).put("history",array(history.map{it.json()})).put("eventPages",array(eventPages.map{it.json()}))
+    .put("quickSave",quickSave?.json()?:JSONObject.NULL).put("quickRuns",JSONObject(quickRuns))
 private fun JSONObject.record():LocalRecord {
     require(getInt("version")==1)
     val pending=getJSONArray("pending").objects().map{it.pending()}
@@ -144,8 +151,17 @@ private fun JSONObject.record():LocalRecord {
     require(history.size<=2&&history.distinctBy{it.kind}.size==history.size)
     val events=optJSONArray("eventPages")?.objects()?.map{it.cachedEvents()}.orEmpty()
     require(events.size<=EVENT_CACHE_LIMIT&&events.distinctBy{it.page.id}.size==events.size)
+    val quickSave=optJSONObject("quickSave")?.pendingQuickSave()
+    val quickRuns=optJSONObject("quickRuns")?.let { commands ->
+        require(commands.length() <= 12)
+        commands.keys().asSequence().associate { id ->
+            canonicalQuickId(id) to canonicalQuickId(commands.getString(id))
+        }
+    }.orEmpty()
+    require(quickRuns.values.distinct().size == quickRuns.size)
     return LocalRecord(ControlEndpoint.normalize(getString("origin")),token,getLong("expires"),
-        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history,events)
+        optJSONObject("snapshot")?.snapshot(),pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history,events,
+        quickSave,quickRuns)
 }
 
 /** Single encrypted, atomically replaced record. No pairing code, plaintext token or backup. */

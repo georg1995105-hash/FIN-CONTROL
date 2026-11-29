@@ -23,12 +23,16 @@ def adb(*args, timeout=20):
     return subprocess.check_output(['adb', *args], stderr=subprocess.STDOUT, timeout=timeout)
 
 
+def window_dump():
+    adb('shell', 'uiautomator', 'dump', '/sdcard/control-signed.xml')
+    return adb('shell', 'cat', '/sdcard/control-signed.xml')
+
+
 def wait_for(accept, timeout=45):
     expires = time.monotonic() + timeout
     while time.monotonic() < expires:
         try:
-            adb('shell', 'uiautomator', 'dump', '/sdcard/control-signed.xml')
-            root = ET.fromstring(adb('shell', 'cat', '/sdcard/control-signed.xml'))
+            root = ET.fromstring(window_dump())
         except (subprocess.SubprocessError, ET.ParseError):
             time.sleep(.4)
             continue
@@ -40,7 +44,10 @@ def wait_for(accept, timeout=45):
 
 
 def tap(label):
-    node = wait_for(lambda root: find_node(root, label, actionable=True))
+    tap_node(wait_for(lambda root: find_node(root, label, actionable=True)))
+
+
+def tap_node(node):
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
     adb('shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
 
@@ -67,10 +74,35 @@ def verified_artifact(directory, source=None):
 
 
 def start():
-    adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '0')
-    adb('shell', 'input', 'keyevent', '82')
+    def inspect(root):
+        system_messages = [n.get('text', '') for n in root.iter('node') if n.get('package') == 'android']
+        failures = [message for message in system_messages
+                    if "isn't responding" in message or "keeps stopping" in message]
+        if failures:
+            if failures != ["Quickstep isn't responding"]:
+                raise RuntimeError('Unexpected Android application ANR or crash')
+            close = find_node(root, 'Close app', actionable=True)
+            if close is None or close.get('package') != 'android':
+                raise RuntimeError('Launcher ANR has no Android recovery control')
+            return 'launcher', close
+        for label in ('Подключение', 'Меню'):
+            control = find_node(root, label, actionable=True)
+            if control is not None and control.get('package') == PACKAGE:
+                return label, control
+
     adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
-    tap('Подключение')
+    route, button = wait_for(inspect)
+    if route == 'launcher':
+        (EVIDENCE / 'launcher-anr.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+        tap_node(button)
+        time.sleep(1)
+        adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
+        route, button = wait_for(inspect)
+        if route == 'launcher':
+            raise RuntimeError('Android emulator launcher ANR recurred after recovery')
+    tap_node(button)
+    if route == 'Меню':
+        tap('Настройки')
 
 
 def selected_graphite(root):
@@ -126,6 +158,8 @@ def main(candidate):
     if not valid_previous(metadata, prior):
         raise ValueError('Previous signed version is not adjacent')
     EVIDENCE.mkdir(exist_ok=True)
+    adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '0')
+    adb('shell', 'input', 'keyevent', '82')
     adb('install', '-r', str(prior_apk), timeout=120)
     verify_installed_apk(prior)
     start()
@@ -153,4 +187,13 @@ def main(candidate):
 
 
 if __name__ == '__main__':
-    main(pathlib.Path(sys.argv[1]))
+    try:
+        main(pathlib.Path(sys.argv[1]))
+    except Exception:
+        if EVIDENCE.is_dir():
+            try:
+                (EVIDENCE / 'failure.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+                (EVIDENCE / 'failure.xml').write_bytes(window_dump())
+            except subprocess.SubprocessError:
+                pass
+        raise

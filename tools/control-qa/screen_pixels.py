@@ -17,3 +17,14 @@ def pixel_rgb(raw: bytes, x: int, y: int, *, width: int, height: int) -> tuple[i
         raise ValueError('Raw screencap length is inconsistent')
     offset = start + (y * w + x) * 4
     return tuple(raw[offset:offset + 3])
+
+
+def tablet_light_colors(raw: bytes, *, width: int, height: int):
+    def at(x, y):
+        return pixel_rgb(raw, x, y, width=width, height=height)
+
+    # The first panel sits above the buttons. The right gutter is outside the
+    # centered content column, so neither sample depends on an action's tint.
+    gutter = {at(width - width // 32, height * quarter // 4) for quarter in (1, 2, 3)}
+    first_panel = {at(width // 2, height * fraction // 20) for fraction in (4, 5, 6)}
+    return gutter, first_panel
