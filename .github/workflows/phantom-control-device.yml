@@ -65,8 +65,8 @@ jobs:
           gradle --no-daemon --console=plain :app:assembleDebug
           # Never publish this special debug APK or the synthetic private keys.
           test -s app/build/outputs/apk/debug/app-debug.apk
-      - name: Verify raw Android screenshot pixel assertions
-        run: python3 -m unittest discover -s tools/control-qa -p 'test_screen_pixels.py' -v
+      - name: Verify screenshot, navigation and synthetic fixture helpers
+        run: python3 -B -m unittest discover -s tools/control-qa -p 'test_*.py' -v
       - name: Real Android HTTPS UI contract
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:

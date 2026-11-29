@@ -11,7 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from fixture import Fixture
 from device_rotation import verify_both_orientations
-from ui_nodes import find_node, focused_editor, selected_destination
+from ui_nodes import find_node, focused_editor, selected_destination, scroll_gesture
 from screen_pixels import tablet_light_colors
 
 PKG='pro.veor.phantomcontrol'
@@ -34,13 +34,11 @@ def screen_metrics():
 
 def swipe_up():
     width,height,_=screen_metrics()
-    x=int(width*.6)
-    adb('shell','input','swipe',str(x),str(int(height*.78)),str(x),str(int(height*.3)),'400')
+    adb('shell','input','swipe',*map(str,scroll_gesture(dump(),width,height)),'400')
 
 def swipe_down():
     width,height,_=screen_metrics()
-    x=int(width*.6)
-    adb('shell','input','swipe',str(x),str(int(height*.3)),str(x),str(int(height*.65)),'300')
+    adb('shell','input','swipe',*map(str,scroll_gesture(dump(),width,height,reverse=True)),'300')
 
 def dump():
     adb('shell','uiautomator','dump','/sdcard/control-qa.xml',timeout=20)
@@ -670,7 +668,7 @@ try:
     # The owner switch is durable and journal-bound. Fixture repairs no services.
     with server.lock:
         server.autopilot_feature=True;server.fail_autopilot_ack_once=True
-    tap('Обновить');section('Автопилот')
+    node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить');section('Автопилот')
     node('Автопилот выключен');tap('Переключить автопилот')
     node('Повторить запрос автопилота')
     with server.lock:

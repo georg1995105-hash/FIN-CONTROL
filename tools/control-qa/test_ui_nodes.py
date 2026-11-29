@@ -1,12 +1,22 @@
 import unittest
 import xml.etree.ElementTree as ET
-from ui_nodes import find_node, focused_editor, selected_destination
+from ui_nodes import find_node, focused_editor, selected_destination, scroll_gesture
 
 class UiNodesTests(unittest.TestCase):
     def test_navigation_selection_uses_ancestor_without_tapping(self):
         root=ET.fromstring('<hierarchy><node selected="true"><node text="Главная" selected="false"/></node><node text="Меню" selected="false"/></hierarchy>')
         self.assertTrue(selected_destination(root,'Главная'))
         self.assertFalse(selected_destination(root,'Меню'))
+    def test_chat_scroll_uses_message_viewport_above_fixed_composer(self):
+        root=ET.fromstring('<hierarchy><node bounds="[0,0][1080,2400]"><node class="android.view.View" enabled="true" scrollable="true" bounds="[42,706][1038,1163]"/><node class="android.widget.EditText" enabled="true" scrollable="true" bounds="[0,1163][1080,2000]"/></node></hierarchy>')
+        x,y,xx,yy=scroll_gesture(root,1080,2400)
+        self.assertEqual(x,xx);self.assertTrue(42<x<1038)
+        self.assertTrue(706<yy<y<1163)
+        self.assertEqual(scroll_gesture(root,1080,2400,True),(x,yy,x,y))
+    def test_scroll_clips_to_visible_ancestor(self):
+        root=ET.fromstring('<hierarchy><node bounds="[0,100][500,600]"><node enabled="true" scrollable="true" bounds="[0,0][500,1000]"/></node></hierarchy>')
+        _,y,_,yy=scroll_gesture(root,500,1000)
+        self.assertTrue(100<yy<y<600)
     def root(self):
         return ET.fromstring("""<hierarchy>
           <node text="Чат" enabled="true" clickable="false" focusable="false"/>
