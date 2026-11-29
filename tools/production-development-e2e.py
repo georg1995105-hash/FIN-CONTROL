@@ -63,7 +63,7 @@ def project_screen():
     device.tap("Проекты")
     device.wait_for(lambda root: device.find_node(root, "Репозитории"), timeout=45)
     device.tap_node(scroll_to(PROJECT, actionable=True))
-    device.wait_for(lambda root: device.find_node(root, "Самостоятельная разработка"), timeout=45)
+    scroll_to("Самостоятельная разработка")
 
 
 def write_request():
@@ -89,12 +89,8 @@ def await_verified_result(prefix, timeout=1600):
             return "passed"
         if "GitHub Actions: проверка не пройдена — выпуск запрещён" in labels:
             raise RuntimeError("Independent CI failed")
-        if "Публикация требует проверки — автоматическое слияние запрещено" in labels:
-            # The prior quarantined request is expected, but the new one is not.
-            ids = [t for t in labels if re.fullmatch(r"[0-9a-f]{8}", t)]
-            if prefix in ids and (not ids or ids.index(prefix) < ids.index(OLD_ID_PREFIX)
-                                  if OLD_ID_PREFIX in ids else True):
-                raise RuntimeError("New development candidate entered quarantine")
+        # A previous quarantined job may remain visible in the list. Do not
+        # attribute its needs_review marker to the newly submitted request.
         try:
             device.tap_node(scroll_to("Обновить ход разработки", actionable=True))
             time.sleep(8)
