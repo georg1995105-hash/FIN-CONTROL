@@ -1,0 +1,32 @@
+package pro.veor.phantomcontrol
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class DevelopmentPresentationTest {
+    private val running=DevelopmentJob("a","prepared",null,"draft_pr",ciState="running")
+    private val passed=running.copy(ciState="passed")
+    private val failed=running.copy(ciState="failed")
+    private val quarantine=running.copy(publicationState="needs_review",ciState=null)
+
+    @Test fun sameStatusForDashboardAndProjects() {
+        assertTrue(running.progressLabel().contains("выполняется"))
+        assertTrue(passed.progressLabel().contains("пройдена"))
+        assertTrue(failed.progressLabel().contains("выпуск запрещён"))
+        assertTrue(quarantine.progressLabel().contains("слияние запрещено"))
+    }
+    @Test fun coldStartAndExternalJobsAreDiscoveredWithoutOpeningProjects() {
+        assertTrue(developmentRefreshDue(null,0,false,emptyList()))
+        assertFalse(developmentRefreshDue(0,10000,true,emptyList()))
+        assertTrue(developmentRefreshDue(0,60000,true,emptyList()))
+    }
+    @Test fun activePollingAndFailureBackoff() {
+        assertFalse(developmentRefreshDue(0,9999,true,listOf(running)))
+        assertTrue(developmentRefreshDue(0,10000,true,listOf(running)))
+        assertFalse(developmentRefreshDue(0,29999,false,listOf(running)))
+        assertTrue(developmentRefreshDue(0,30000,false,listOf(running)))
+        assertFalse(developmentRefreshDue(0,59999,true,listOf(passed,failed,quarantine)))
+        assertTrue(developmentRefreshDue(0,60000,true,listOf(passed,failed,quarantine)))
+        assertTrue(developmentRefreshDue(0,1,true,emptyList(),true))
+    }
+}

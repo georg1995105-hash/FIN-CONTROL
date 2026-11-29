@@ -164,8 +164,12 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
     }
     val browser=LocalUriHandler.current
     ControlCard("Самостоятельная разработка", "Поручение выполняется сервером независимо от открытого приложения") {
-        if (registered?.base == null) {
+        if (state.developmentCatalog == null) {
+            Text("Каталог исполнителей ещё не получен. Обновите ход разработки.")
+        } else if (registered == null) {
             Text("Для этого проекта исполнитель пока не зарегистрирован.")
+        } else if (registered.base == null) {
+            Text("Исполнитель зарегистрирован, но актуальная база проекта недоступна.")
         } else {
             OutlinedTextField(request, { if (it.length <= 900) request = it }, Modifier.fillMaxWidth(),
                 label = { Text("Что необходимо разработать или исправить") }, minLines = 3, maxLines = 5)
@@ -219,22 +223,13 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
         TextButton(onClick = state::refreshDevelopment, enabled = canRequest) {
             Text("Обновить ход разработки")
         }
+        if (!state.developmentJobsFresh || state.stale)
+            Text("Состояния разработки ещё не подтверждены.", style=MaterialTheme.typography.bodySmall)
         state.developmentJobs.take(6).forEach { job ->
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                    Text(when(job.publicationState) {
-                        "draft_pr" -> when(job.ciState) {
-                            "passed" -> "GitHub Actions: проверка точного коммита пройдена. PR ожидает ревью"
-                            "failed" -> "GitHub Actions: проверка не пройдена — выпуск запрещён"
-                            "running" -> "GitHub Actions: проверка выполняется"
-                            "waiting" -> "Черновой PR создан — ожидает GitHub Actions"
-                            "unknown" -> "GitHub Actions: результат не подтверждён"
-                            else -> "Черновой PR создан — ожидает проверки GitHub Actions"
-                        }
-                        "needs_review" -> "Публикация требует проверки — автоматическое слияние запрещено"
-                        else -> developmentLabel(job.state)
-                    }, style=MaterialTheme.typography.titleSmall)
+                    Text(job.progressLabel(), style=MaterialTheme.typography.titleSmall)
                     job.commit?.let { Text("Git: " + it.take(12), style=MaterialTheme.typography.bodySmall) }
                     job.pullRequestUrl?.let { url ->
                         TextButton(onClick = { browser.openUri(url) }, enabled = canRequest) {
@@ -249,10 +244,3 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
     }
 }
 
-private fun developmentLabel(state: String) = when (state) {
-    "queued" -> "В очереди"
-    "running" -> "Codex готовит изменения"
-    "prepared" -> "Изменения подготовлены — проверка и публикация ещё не выполнены"
-    "failed" -> "Не удалось подготовить изменения"
-    else -> "Требуется проверка результата"
-}

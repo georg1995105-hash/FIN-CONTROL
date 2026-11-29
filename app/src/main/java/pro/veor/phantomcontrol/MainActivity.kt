@@ -104,6 +104,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var selectedProject by mutableStateOf<Project?>(null);private set
     var developmentCatalog by mutableStateOf<DevelopmentCatalog?>(null);private set
     var developmentJobs by mutableStateOf<List<DevelopmentJob>>(emptyList());private set
+    var developmentJobsFresh by mutableStateOf(false);private set
+    private var lastDevelopmentAttemptMs:Long?=null
     var developmentReceipt by mutableStateOf<DevelopmentReceipt?>(null);private set
     private var pendingDevelopment:DevelopmentRequest?=null
     var developmentNeedsReview by mutableStateOf(false);private set
@@ -147,6 +149,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if (!v.connected || developmentJournal!=instance ||
             snap?.features?.contains("project_development_v1")!=true) {
             developmentCatalog=null;developmentJobs=emptyList()
+            developmentJobsFresh=false;lastDevelopmentAttemptMs=null
             developmentReceipt=null
             developmentJournal=instance
         }
@@ -240,7 +243,33 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         pairingCode=""
         runWork{repository.pair(address,code)}
     }
-    fun refresh(){if(connected&&!refreshing)runWork{repository.refresh();applyLocal(repository.state.value)}}
+    fun refresh(){if(connected&&!refreshing)runWork{
+        repository.refresh()
+        applyLocal(repository.state.value)
+        refreshDevelopmentJobsIfDue(force=true)
+    }}
+    private suspend fun refreshDevelopmentJobsIfDue(force:Boolean=false) {
+        val snap=snapshot ?: return
+        val instance=snap.instanceId ?: return
+        if(!connected || stale || "project_development_v1" !in snap.features)return
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(!developmentRefreshDue(lastDevelopmentAttemptMs,now,developmentJobsFresh,developmentJobs,force))return
+        lastDevelopmentAttemptMs=now
+        try{
+            val jobs=repository.developmentJobs()
+            applyLocal(repository.state.value)
+            if(connected && snapshot?.instanceId==instance &&
+                snapshot?.features?.contains("project_development_v1")==true) {
+                developmentJobs=jobs
+                developmentJobsFresh=true
+                lastDevelopmentAttemptMs=android.os.SystemClock.elapsedRealtime()
+            }
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){
+            if(snapshot?.instanceId==instance)developmentJobsFresh=false
+            throw e
+        }
+    }
     private suspend fun pollOnce(){
         if(!connected||busy||refreshing)return
         refreshing=true
@@ -250,11 +279,13 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             repository.refresh()
             applyLocal(repository.state.value)
             if(!busy&&wasStale&&!stale&&error==oldError)error=null
-            if(selectedProject != null && snapshot?.features?.contains("project_development_v1")==true &&
-                developmentJobs.any { it.needsProgressPolling() }) {
-                try{developmentJobs=repository.developmentJobs()}
+            if(!busy) {
+                try{refreshDevelopmentJobsIfDue(force=wasStale&&!stale)}
                 catch(e:CancellationException){throw e}
-                catch(_:Exception){/* keep last valid job list until explicit refresh */}
+                catch(e:Exception){
+                    if(e is ApiHttpException&&e.status==401)throw e
+                    // Keep the last valid list, but never present it as fresh.
+                }
             }
         }catch(e:CancellationException){throw e}
         catch(e:Exception){if(!busy||(e is ApiHttpException&&e.status==401))reportError(e,true)}
@@ -311,7 +342,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             projectPage=repository.projectHistory(project.id,null)
             if(snapshot?.features?.contains("project_development_v1")==true) {
                 developmentCatalog=repository.developmentCatalog()
-                developmentJobs=repository.developmentJobs()
+                refreshDevelopmentJobsIfDue(force=true)
             }
         }
     }
@@ -336,7 +367,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             snapshot?.features?.contains("project_development_v1")!=true)return
         runWork {
             developmentCatalog=repository.developmentCatalog()
-            developmentJobs=repository.developmentJobs()
+            refreshDevelopmentJobsIfDue(force=true)
         }
     }
     fun submitDevelopment(project: String, profile: String, prompt: String, paths: List<String>) {
@@ -357,7 +388,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         runWork {
             developmentReceipt=repository.submitDevelopment(request)
             pendingDevelopment=null
-            try{developmentJobs=repository.developmentJobs()}
+            try{refreshDevelopmentJobsIfDue(force=true)}
             catch(e:CancellationException){throw e}
             catch(_:Exception){error="Поручение принято. Список задач обновить не удалось."}
         }
@@ -369,7 +400,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             snapshot?.features?.contains("project_development_v1")!=true)return
         runWork {
             developmentReceipt=repository.submitDevelopment(pending)
-            developmentJobs=repository.developmentJobs()
+            refreshDevelopmentJobsIfDue(force=true)
         }
     }
     fun loadQuickActions() {
@@ -751,25 +782,52 @@ private fun observationTime(value: String): String =
     }
 }
 @Composable private fun DashboardTasks(s:ControlState,snap:Snapshot?,navigate:(Int)->Unit) {
+    val hasDevelopment=snap?.features?.contains("project_development_v1")==true
+    val active=snap?.tasks.orEmpty().filter{
+        it.state in setOf("queued","running","paused","waiting_connection","sent_waiting")
+    }
+    val development=if(hasDevelopment) s.developmentJobs.filter{it.needsProgressPolling()} else emptyList()
     ControlCard("Активные поручения") {
-                        val active=snap?.tasks.orEmpty().filter{
-                            it.state in setOf("queued","running","paused","waiting_connection","sent_waiting")
-                        }
-                        if(active.isEmpty())Text("Сейчас нет выполняемых поручений.")
-                        active.take(4).forEach { task->
-                            Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                                Text(task.title,style=MaterialTheme.typography.titleSmall,
-                                    maxLines=2,overflow=TextOverflow.Ellipsis)
-                                StateTag(task.state)
-                                HorizontalDivider()
-                            }
-                        }
-                        TextButton(onClick={navigate(1)}){Text("Все задачи")}
-                    }
+        if(s.stale || snap==null || (hasDevelopment && !s.developmentJobsFresh)) {
+            Text("Данные поручений ещё не подтверждены. Последние известные состояния:",
+                style=MaterialTheme.typography.bodySmall)
+        } else if(active.isEmpty() && development.isEmpty()) {
+            Text("Сейчас нет выполняемых поручений.")
+        }
+        development.take(4).forEach { job ->
+            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text("Разработка · "+job.id.take(8),style=MaterialTheme.typography.titleSmall)
+                Text(job.progressLabel(),style=MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+            }
+        }
+        active.take(4).forEach { task ->
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                Text(task.title,style=MaterialTheme.typography.titleSmall,
+                    maxLines=2,overflow=TextOverflow.Ellipsis)
+                StateTag(task.state)
+                HorizontalDivider()
+            }
+        }
+        if(hasDevelopment)TextButton(onClick={navigate(5)}){Text("Поручения разработки")}
+        TextButton(onClick={navigate(1)}){Text("Все задачи")}
+    }
 }
-@Composable private fun DashboardRecent(snap: Snapshot,navigate:(Int)->Unit) {
+@Composable private fun DashboardRecent(s:ControlState,snap: Snapshot,navigate:(Int)->Unit) {
     val recent = snap.tasks.filter { it.state in setOf("succeeded","failed","needs_review") }.take(3)
-    if (recent.isNotEmpty()) ControlCard("Последние результаты") {
+    val development=if(snap.features.contains("project_development_v1"))
+        s.developmentJobs.filterNot{it.needsProgressPolling()}.take(3) else emptyList()
+    if (recent.isNotEmpty() || development.isNotEmpty()) ControlCard("Последние результаты") {
+        if(development.isNotEmpty() && (!s.developmentJobsFresh || s.stale))
+            Text("Разработка: последние известные состояния",style=MaterialTheme.typography.bodySmall)
+        development.forEach { job ->
+            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text("Разработка · "+job.id.take(8),style=MaterialTheme.typography.titleSmall)
+                Text(job.progressLabel(),style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick={navigate(5)}){Text("В проекты")}
+                HorizontalDivider()
+            }
+        }
         recent.forEach { task ->
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -1025,7 +1083,7 @@ private fun observationTime(value: String): String =
                         ControlColumns(tabletGrid,
                             start={DashboardTasks(s,snap,navigate)},
                             end={DashboardInfra(s,snap,navigate)})
-                        DashboardRecent(snap,navigate)
+                        DashboardRecent(s,snap,navigate)
                     }
                 }
                 1,2 -> {
