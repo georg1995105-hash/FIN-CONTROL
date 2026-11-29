@@ -32,7 +32,7 @@ def write_overlay():
     (raw/'qa_ca.pem').write_bytes((STAGE/'ca.pem').read_bytes())
     (xml/'qa_network_security.xml').write_text(
         '<network-security-config><domain-config cleartextTrafficPermitted="false">'
-        '<domain>10.0.2.2</domain><trust-anchors>'
+        '<domain includeSubdomains="false">10.0.2.2</domain><trust-anchors>'
         '<certificates src="@raw/qa_ca"/></trust-anchors>'
         '</domain-config></network-security-config>\n')
     (ROOT/'app/src/release/AndroidManifest.xml').write_text(
