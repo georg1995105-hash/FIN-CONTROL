@@ -45,6 +45,21 @@ class ControlEndpointTest {
             assertTrue(path,runCatching{ControlEndpoint.url(origin,path)}.isFailure)
         }
     }
+    @Test fun developmentRoutesAreExactAndPreserveDedicatedPrefix(){
+        val origins = listOf("https://example.test", "https://example.test/phantom-control/")
+        val allowed = listOf("/v1/projects/development", "/v1/projects/development/jobs")
+        val denied = listOf("/v1/projects/development/shell", "/v1/projects/development/jobs/extra",
+            "/v1/projects/development/../tasks", "/v1/projects/development//jobs",
+            "/v1/projects/development?x=1", "/v1/projects/development%2Fjobs", "//evil.test/x")
+        origins.forEach { origin ->
+            allowed.forEach { path ->
+                assertEquals(origin.trimEnd('/') + path, ControlEndpoint.url(origin, path).toString())
+            }
+            denied.forEach { path ->
+                assertTrue(path, runCatching { ControlEndpoint.url(origin, path) }.isFailure)
+            }
+        }
+    }
     @Test fun refusesArbitraryRoute(){
         assertTrue(runCatching{ControlEndpoint.url("https://example.test","//evil.test/x")}.isFailure)
     }
