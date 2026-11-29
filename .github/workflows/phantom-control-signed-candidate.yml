@@ -2,7 +2,7 @@ name: PHANTOM CONTROL signed candidate
 on:
   push:
     branches: [work/phantom-control-20261128]
-    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py"]
+    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py", "tools/select_phantom_control_previous.py", "tools/test_select_phantom_control_previous.py"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -130,16 +130,18 @@ jobs:
         with:
           name: phantom-control-signed-candidate
           path: candidate
-      - name: Download the previously verified signed APK for upgrade acceptance
-        if: vars.PC_UPGRADE_FROM_RUN != ''
+      - name: Ensure Android 35 signing verifier is available
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+      - name: Require an adjacent trusted signed candidate for upgrade acceptance
         env:
           GH_TOKEN: ${{ github.token }}
-          PC_UPGRADE_FROM_RUN: ${{ vars.PC_UPGRADE_FROM_RUN }}
         run: |
           set -euo pipefail
-          [[ "$PC_UPGRADE_FROM_RUN" =~ ^[0-9]+$ ]]
-          test "$(gh run view "$PC_UPGRADE_FROM_RUN" --json conclusion --jq .conclusion)" = success
-          gh run download "$PC_UPGRADE_FROM_RUN" --name phantom-control-signed-candidate --dir previous
+          python3 -B -m unittest discover -s tools -p 'test_select_phantom_control_previous.py' -v
+          python3 -B tools/select_phantom_control_previous.py candidate previous \
+            --repo "$GITHUB_REPOSITORY" --branch "$GITHUB_REF_NAME" \
+            --run "$GITHUB_RUN_ID" --build-tools "$ANDROID_HOME/build-tools/35.0.0"
       - name: Enable Android emulator acceleration
         run: |
           test -e /dev/kvm
