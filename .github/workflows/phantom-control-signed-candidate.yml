@@ -2,7 +2,7 @@ name: PHANTOM CONTROL signed candidate
 on:
   push:
     branches: [work/phantom-control-20261128]
-    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256"]
+    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,19 +11,44 @@ jobs:
     if: github.repository == 'georg1995105-hash/FIN-CONTROL' && github.ref == 'refs/heads/work/phantom-control-20261128'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Reuse unsigned artifact for a signing-only retry
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PC_REUSE_UNSIGNED_RUN: ${{ vars.PC_REUSE_UNSIGNED_RUN }}
+        run: |
+          set -euo pipefail
+          echo 'reuse=false' >> "$GITHUB_OUTPUT"
+          if [[ -z "$PC_REUSE_UNSIGNED_RUN" ]]; then exit 0; fi
+          [[ "$PC_REUSE_UNSIGNED_RUN" =~ ^[0-9]+$ ]]
+          before="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PC_REUSE_UNSIGNED_RUN" --jq .head_sha)"
+          if [[ "$before" != "$(git rev-parse HEAD^)" ]]; then exit 0; fi
+          if ! git diff --quiet "$before" HEAD -- . ':(exclude).github/workflows/phantom-control-signed-candidate.yml' ':(exclude)tools/verify_phantom_control_release.py'; then exit 0; fi
+          unsigned=app/build/outputs/apk/release
+          gh run download "$PC_REUSE_UNSIGNED_RUN" --name phantom-control-unsigned --dir "$unsigned"
+          test -s "$unsigned/app-release-unsigned.apk"
+          echo 'reuse=true' >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        if: steps.reuse.outputs.reuse != 'true'
         with:
           distribution: temurin
           java-version: "17"
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0"'
+        if: steps.reuse.outputs.reuse != 'true'
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.reuse.outputs.reuse != 'true'
         with:
           gradle-version: "8.9"
       - run: gradle --no-daemon --console=plain :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease
+        if: steps.reuse.outputs.reuse != 'true'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: phantom-control-unsigned

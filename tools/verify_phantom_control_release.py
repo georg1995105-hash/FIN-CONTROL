@@ -33,8 +33,13 @@ def verify(apk, build_tools, expected_sha256, certificate_sha256, version_code, 
     certificates = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$', signed, re.M)
     if [value.lower() for value in certificates] != [certificate_sha256]:
         raise ValueError('APK must have exactly the pinned PHANTOM CONTROL signer')
-    if 'Verified using v2 scheme (APK Signature Scheme v2): true' not in signed.splitlines():
-        raise ValueError('APK signature v2 verification required')
+    schemes = {
+        'Verified using v2 scheme (APK Signature Scheme v2): true',
+        'Verified using v3 scheme (APK Signature Scheme v3): true',
+        'Verified using v3.1 scheme (APK Signature Scheme v3.1): true',
+    }
+    if schemes.isdisjoint(signed.splitlines()):
+        raise ValueError('APK signature v2 or newer verification required')
 
     manifest = apk_tool(build_tools, 'aapt', 'dump', 'badging', apk)
     package = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", manifest, re.M)
