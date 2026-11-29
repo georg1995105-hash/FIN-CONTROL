@@ -52,8 +52,15 @@ def build(code,name,env):
             '--v3-signing-enabled','true','--v4-signing-enabled','false',
             '--out',signed,aligned,env=env)
     result=stdout(TOOLS/'apksigner','verify','--verbose','--print-certs',signed)
-    if 'Verified using v2 scheme (APK Signature Scheme v2): true' not in result:
-        raise ValueError('Lab v2 signature verification failed')
+    schemes=(
+        'Verified using v2 scheme (APK Signature Scheme v2): true',
+        'Verified using v3 scheme (APK Signature Scheme v3): true',
+        'Verified using v3.1 scheme (APK Signature Scheme v3.1): true',
+    )
+    if not any(scheme in result for scheme in schemes):
+        print('Signing checks: ' + repr([line.strip() for line in result.splitlines()
+                                         if 'Verified using' in line]),flush=True)
+        raise ValueError('Lab signature must verify as v2 or newer')
     cert=re.search(r'^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$',result,re.M)
     if not cert:raise ValueError('Missing lab certificate')
     badge=stdout(TOOLS/'aapt','dump','badging',signed)
