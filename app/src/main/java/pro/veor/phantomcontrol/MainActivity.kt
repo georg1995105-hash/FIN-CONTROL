@@ -102,6 +102,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var quickCatalog by mutableStateOf<QuickCatalog?>(null);private set
     var quickHistory by mutableStateOf<List<QuickRunHistory>>(emptyList());private set
     var quickResult by mutableStateOf<QuickRunResult?>(null);private set
+    var quickSavesConfirmed by mutableIntStateOf(0);private set
     private val repository=ControlRepository.get(application)
     private var polling:Job?=null
     private var draftWrite:Job?=null
@@ -109,6 +110,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     private var projectJournal:String?=null
     private var quickJournal:String?=null
     private var unresolvedQuickRun:Pair<String,String>?=null
+    private var pendingQuickSave:PendingQuickSave?=null
     private var pendingDecision:Pair<String, DecisionDraft>?=null
     init {
         viewModelScope.launch { repository.state.collect{applyLocal(it)} }
@@ -129,7 +131,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             projectJournal=instance
         }
         if (!v.connected || quickJournal!=instance || snap?.features?.contains("quick_actions_v1")!=true) {
-            quickCatalog=null;quickHistory=emptyList();quickResult=null;unresolvedQuickRun=null
+            quickCatalog=null;quickHistory=emptyList();quickResult=null;unresolvedQuickRun=null;pendingQuickSave=null
             quickJournal=instance
         }
         if (!v.connected || snap?.features?.contains("ota_candidate_v1") != true) {
@@ -307,10 +309,16 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     fun saveQuickAction(title:String,steps:List<String>) {
         if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
-        if(title.isBlank()||title.length>80||steps.isEmpty()||steps.distinct().size!=steps.size||
-            steps.size>4||steps.any{it !in quickStepNames})return
+        val attempt=try {
+            prepareQuickSave(pendingQuickSave,title,steps,quickStepNames.keys)
+        } catch (_:IllegalArgumentException) { return }
+        // A network timeout is not proof of failure. Keep the same request ID
+        // for the same definition until the server confirms the save.
+        pendingQuickSave=attempt
         runWork {
-            repository.quickSave(UUID.randomUUID().toString(),title.trim(),steps)
+            repository.quickSave(attempt.id,attempt.title,attempt.steps)
+            pendingQuickSave=null
+            quickSavesConfirmed++
             quickCatalog=repository.quickCatalog()
         }
     }

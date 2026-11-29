@@ -20,6 +20,14 @@ internal fun QuickActionsSection(state: ControlState) {
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var title by remember { mutableStateOf("") }
     var deleteId by remember { mutableStateOf<String?>(null) }
+    var saveAttempted by remember { mutableStateOf(false) }
+    var seenConfirmedSaves by remember { mutableIntStateOf(state.quickSavesConfirmed) }
+    LaunchedEffect(state.quickSavesConfirmed) {
+        if (state.quickSavesConfirmed != seenConfirmedSaves) {
+            seenConfirmedSaves=state.quickSavesConfirmed
+            creating=false;title="";selected=emptySet();saveAttempted=false
+        }
+    }
 
     Text("Составьте проверку из готовых действий. Никаких изменений на серверах, оплаты или ремонта этот раздел не выполняет.",
         style=MaterialTheme.typography.bodyMedium)
@@ -29,7 +37,7 @@ internal fun QuickActionsSection(state: ControlState) {
     }
     Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Button(onClick=state::loadQuickActions, enabled=enabled) { Text("Обновить список") }
-        OutlinedButton(onClick={creating=true},enabled=enabled && catalog!=null &&
+        OutlinedButton(onClick={creating=true;saveAttempted=false},enabled=enabled && catalog!=null &&
             catalog.actions.size<12 && catalog.available.isNotEmpty()) { Text("Создать") }
     }
     if (catalog==null) {
@@ -107,12 +115,15 @@ internal fun QuickActionsSection(state: ControlState) {
                     }
                     Text("Только чтение. Максимум четыре проверки.",
                         style=MaterialTheme.typography.bodySmall)
+                    if (saveAttempted && !state.busy && state.error!=null)
+                        Text("Сохранение не подтверждено. Повторите попытку без создания дубликата.",
+                            color=MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton={
                 TextButton(onClick={
+                    saveAttempted=true
                     state.saveQuickAction(title, catalog.available.filter{it in selected})
-                    creating=false;title="";selected=emptySet()
                 },enabled=enabled && title.isNotBlank() && selected.isNotEmpty()) {
                     Text("Сохранить")
                 }
