@@ -9,8 +9,8 @@ import urllib.request
 
 import verify_phantom_control_device as device
 
-SOURCE = 'ce2dad417c760b80adcf91ec21a7aa3da1eab62b'
-DIGEST = 'b3d8db749af23be661b6d9b1e82fa62b068d78c334d78fe0169ff26e39cfd5b1'
+SOURCE = 'f3fa8022e2dba694839bbc11978afebece116409'
+DIGEST = 'cd5be7c760d9c9c62380135dd87729a96d1900c57bb9118a7761b694ab6c478e'
 OUT = pathlib.Path('control-production-evidence')
 stage = 'artifact'
 
@@ -107,7 +107,7 @@ def main():
     device.tap('Выйти')
     visible('Одноразовый код', timeout=45)
     result = {'passed': True, 'apkSourceSha': SOURCE, 'apkSha256': DIGEST,
-              'workflowSha': os.environ['GITHUB_SHA'], 'versionName': '1.0.0', 'versionCode': 25,
+              'workflowSha': os.environ['GITHUB_SHA'], 'versionName': '1.0.1', 'versionCode': 26,
               'publicUnauthorizedActions': 5, 'realHttpsEnrollment': True,
               'monitorFromHome': True, 'monitorDescription': description,
               'historyAfterRefreshAndRestart': True, 'visibleMonitorHistoryRows': 1,
