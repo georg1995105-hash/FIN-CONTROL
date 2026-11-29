@@ -879,7 +879,13 @@ private fun observationTime(value: String): String =
                                 TextButton(onClick={s.selectConversation(null)},enabled=!s.busy){
                                     Text("Новый диалог")
                                 }
-                                if(s.pendingChat!=null)StateTag("running","Ответ готовится")
+                                if(s.pendingChat!=null) {
+                                    val waiting=snap.tasks.firstOrNull{it.id==s.pendingChat&&it.state=="queued"}
+                                    val quotaWait="codex_usage_v1" in snap.features &&
+                                        codexQuotaDeferred(waiting?.model,snap.codexUsage,s.stale,System.currentTimeMillis()/1000)
+                                    if(quotaWait) StateTag("queued","Ожидает квоту Codex")
+                                    else StateTag("running","Ответ готовится")
+                                }
                             }
                             if(available.isEmpty()) Text("Сервер пока не предоставил доступного исполнителя.")
                             else {
@@ -904,6 +910,25 @@ private fun observationTime(value: String): String =
                                     !s.busy&&!s.storageDamaged&&!s.cacheLocked) {
                                     s.chooseExecutor(selectedKind,it)
                                 }
+                                val quotaDeferred=isChat&&snap?.features?.contains("codex_usage_v1")==true&&
+                                    codexQuotaDeferred(selectedModel,snap?.codexUsage,s.stale,System.currentTimeMillis()/1000)
+                                if(quotaDeferred) {
+                                    val usage=snap?.codexUsage
+                                    val denied=!s.stale&&usage?.isFresh(System.currentTimeMillis()/1000)==true&&
+                                        usage.ordinaryUsageAllowed==false
+                                    StateTag("unknown",if(denied)"Лимит Codex исчерпан" else "Квота Codex не подтверждена")
+                                    Text("Сообщение останется в очереди до подтверждения доступной квоты. Смена модели Codex не снимает общее ограничение.",
+                                        style=MaterialTheme.typography.bodySmall)
+                                    Text(if(selected?.models.orEmpty().any{!it.startsWith("codex:")})
+                                        "Можно выбрать другого подключённого исполнителя."
+                                        else "Другой исполнитель чата не подключён.",
+                                        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if(s.pendingChat!=null)Text("Для смены исполнителя уже ожидающего запроса сначала отмените его в истории.",
+                                        style=MaterialTheme.typography.bodySmall)
+                                }
+                                if(isChat&&selectedModel?.startsWith("gpt-")==true)
+                                    Text("Отдельный API: возможна отдельная оплата.",
+                                        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 val message=if(isChat)s.chatDraft else s.draft
                                 OutlinedTextField(message,{
                                     s.editDraft(isChat,it,selectedKind,selectedModel)
@@ -925,7 +950,16 @@ private fun observationTime(value: String): String =
                                     modifier=if(isChat) Modifier.align(Alignment.End)
                                         else Modifier.fillMaxWidth().heightIn(min=48.dp)) {
                                     Text(if(s.stale||!s.connected)"Сохранить поручение" else
+                                        if(quotaDeferred)"В очередь до сброса" else
                                         if(isChat)"Отправить" else "Запустить")
+                                }
+                            }
+                            if(isChat&&snap?.capabilities?.any{it.kind=="diagnose"&&"local-readonly" in it.models}==true) {
+                                TextButton(onClick={
+                                    s.chooseExecutor("diagnose","local-readonly")
+                                    navigate(1)
+                                },enabled=!s.busy&&!s.storageDamaged&&!s.cacheLocked){
+                                    Text("Диагностика без ИИ")
                                 }
                             }
                         }
