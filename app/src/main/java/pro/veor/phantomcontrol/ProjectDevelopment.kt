@@ -5,7 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class DevelopmentProject(val id: String, val base: String?, val paths: List<String>)
-internal data class DevelopmentCatalog(val projects: List<DevelopmentProject>)
+internal data class DevelopmentLimits(val requestChars: Int = 900, val sourcePaths: Int = 6)
+internal data class DevelopmentCatalog(val projects: List<DevelopmentProject>,
+    val limits: DevelopmentLimits = DevelopmentLimits())
 internal data class DevelopmentJob(val id: String, val state: String, val commit: String?,
     val publicationState: String? = null, val pullRequestUrl: String? = null,
     val ciState: String? = null)
@@ -36,6 +38,13 @@ internal fun JSONObject.readDevelopmentCatalog(instance: String): DevelopmentCat
     require(getString("instance_id") == instance)
     val rows = getJSONArray("projects")
     require(rows.length() in 1..12)
+    val advertised=optJSONObject("limits")
+    val limits=if(advertised==null) DevelopmentLimits() else {
+        require(advertised.getInt("version")==2)
+        DevelopmentLimits(advertised.getInt("request_chars"),advertised.getInt("source_paths")).also {
+            require(it.requestChars in 1..4000 && it.sourcePaths in 1..30)
+        }
+    }
     return DevelopmentCatalog(List(rows.length()) { i ->
         val item = rows.getJSONObject(i)
         val id = item.getString("id")
@@ -46,7 +55,7 @@ internal fun JSONObject.readDevelopmentCatalog(instance: String): DevelopmentCat
         DevelopmentProject(id, base, List(files.length()) { n ->
             files.getString(n).also { require(it.length in 1..280 && ".." !in it && !it.startsWith('/')) }
         })
-    }.also { require(it.distinctBy(DevelopmentProject::id).size == it.size) })
+    }.also { require(it.distinctBy(DevelopmentProject::id).size == it.size) },limits)
 }
 
 internal fun JSONObject.readDevelopmentJobs(instance: String): List<DevelopmentJob> {
@@ -76,7 +85,7 @@ internal fun JSONObject.readDevelopmentJobs(instance: String): List<DevelopmentJ
 internal fun DevelopmentRequest.validate() {
     require(UUID.fromString(id).toString() == id && devProjectId.matches(project) &&
         devSha.matches(base) && devProfile.matches(profile) && prompt.isNotBlank() &&
-        prompt.length <= 900 && paths.size in 1..6 && paths.distinct().size == paths.size)
+        prompt.length <= 4000 && paths.size in 1..30 && paths.distinct().size == paths.size)
 }
 
 internal fun JSONObject.readDevelopmentReceipt(id: String): DevelopmentReceipt {

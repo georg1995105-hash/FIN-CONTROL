@@ -57,24 +57,24 @@ def node(text,limit=35,enabled=False):
     raise AssertionError('Visible element not found: '+text)
 
 def tap(text):
+    if text=='Задачи':
+        section('Новое поручение')
+        return
     n=node(text,enabled=True)
     x1,y1,x2,y2=map(int,re.findall(r'\d+',n.get('bounds')))
     adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
     time.sleep(.4)
 
 def section(label):
-    # Narrow phones use four stable destinations; large tablets expose the
-    # full navigation rail. Both must reach exactly the same content.
-    if label=='Настройки':
+    # The same four tabs on phone and tablet; a second tap opens the menu root
+    # when returning to its preserved nested stack.
+    tap('Меню')
+    target={'Автопилот':'Инфраструктура'}.get(label,label)
+    if find_node(dump(),target,actionable=True) is None:
         tap('Меню')
-        tap('Настройки')
-    elif os.environ.get('CONTROL_QA_FORM_FACTOR','phone')=='phone':
-        tap('Меню')
-        tap({'Автопилот':'Инфраструктура',
-             'Проекты':'Проекты',
-             'Быстрые действия':'Быстрые действия'}[label])
-    else:
-        tap({'Автопилот':'Сервисы', 'Быстрые действия':'Действия'}.get(label,label))
+    node_scrolling(target,enabled=True)
+    tap(target)
+
 
 def node_scrolling(text, max_swipes=5, *, reverse=False, enabled=False):
     for attempt in range(max_swipes+1):
@@ -226,7 +226,7 @@ try:
         # Regression gate: missing root Surface previously showed the dark
         # Android window behind a light MaterialTheme, making text unreadable.
         gutter,panel=tablet_light_colors(adb('exec-out','screencap',timeout=40),width=width,height=height)
-        assert gutter=={(242,244,245)} and panel=={(234,237,238)}, (
+        assert gutter=={(247,248,250)} and panel=={(233,235,239)}, (
             f'Wrong tablet palette in light auto theme, gutter {gutter}, first panel {panel}')
         (OUT/'tablet-background.txt').write_text(f'light auto: gutter {gutter}, first panel {panel}\n')
     node('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.')
@@ -296,7 +296,8 @@ try:
     with server.lock:
         server.fail_history_after_run_once=True
     tap('qa_health')
-    node('Результат проверки')
+    node_scrolling('Результат проверки')
+    node('PHANTOM CONTROL')  # Running an action must keep Home selected.
     node('Ответ по запуску получен, но историю обновить не удалось. Нажмите «Обновить список».')
     node('Наблюдение актуально. Сервисов: 1; ошибок: 1; нестабильных: 0. Статус: есть отказы.')
     with server.lock:
@@ -309,6 +310,7 @@ try:
         saved_run_id, saved_run = next(iter(server.quick_runs.items()))
         saved_run = dict(saved_run)
         saved_action_id = next(iter(server.quick_actions))
+    section('Быстрые действия')
     node_scrolling('Изменить',reverse=True,enabled=True)
     tap('Изменить')
     node('Изменить действие')

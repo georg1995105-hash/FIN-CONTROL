@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -376,6 +378,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(busy || !connected || stale ||
             snapshot?.features?.contains("project_development_v1")!=true ||
             paths.isEmpty() || !registered.paths.containsAll(paths))return
+        val limits=developmentCatalog?.limits ?: return
+        if(prompt.length>limits.requestChars || paths.size>limits.sourcePaths) return
         val text=prompt.trim()
         val previous=pendingDevelopment?.takeIf {
             it.project==project && it.base==base && it.profile==profile &&
@@ -536,7 +540,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         }
     }
 }
-private val titles=listOf("Главная","Задачи","Чат","Настройки","Инфраструктура","Проекты","Меню","Быстрые действия")
+private val titles=listOf("Главная","Поручения","Чат","Настройки","Инфраструктура","Проекты","Меню","Быстрые действия","Codex","История поручений","Лимиты","Обновления и подключение","Автопилот","Диалоги","Анализ")
 private fun statusLabel(value:String)=when(value){
     "ok"->"Работает";"degraded"->"Нестабильно";"failed"->"Ошибка";"unknown"->"Не проверено"
     "queued"->"В очереди";"running"->"Выполняется";"succeeded"->"Завершено";"needs_review"->"Требуется проверка"
@@ -544,7 +548,7 @@ private fun statusLabel(value:String)=when(value){
 }
 private fun kindLabel(value:String)=when(value){"diagnose"->"Диагностика (только чтение)";"develop"->"Разработка";"chat"->"Чат";else->value}
 private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная диагностика" else value
-@Composable private fun ProfilePicker(profiles:List<String>,selected:String?,enabled:Boolean,onSelect:(String)->Unit){
+@Composable internal fun ProfilePicker(profiles:List<String>,selected:String?,enabled:Boolean,onSelect:(String)->Unit){
     var open by rememberSaveable { mutableStateOf(false) }
     var group by rememberSaveable { mutableStateOf<String?>(null) }
     val groups=remember(profiles){profileGroups(profiles)}
@@ -574,24 +578,28 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     }
 }
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
-    var page by rememberSaveable { mutableIntStateOf(0) }
-    BackHandler(page!=0){page=0}
+    var navigation by rememberSaveable(stateSaver = Saver<ControlNavigation, String>(
+        save = { it.encode() }, restore = { ControlNavigation.restore(it) }
+    )) { mutableStateOf(ControlNavigation()) }
+    val page = navigation.page
+    val navigate: (Int) -> Unit = { navigation = navigation.select(it) }
+    val pageState = rememberSaveableStateHolder()
+    BackHandler(navigation.canGoBack) { navigation = navigation.back() }
     val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.Email,
-        Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build)
+        Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build,Icons.Filled.Build)
     val hasProjects=s.snapshot?.features?.contains("project_memory_v1")==true
     val hasActions=s.snapshot?.features?.contains("quick_actions_v1")==true
-    val railPages=listOf(0,2,1,6,4)+ (if(hasProjects)listOf(5)else emptyList())+
-        (if(hasActions)listOf(7)else emptyList())
+    val railPages=ControlNavigation.roots
     // Automatically load each section once per journal/visit. A failed
     // request must not trigger an unbounded retry loop as busy toggles.
     var projectAutoLoad by remember { mutableStateOf<String?>(null) }
     var quickAutoLoad by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(page,hasProjects,hasActions,s.connected,s.stale,s.busy) {
         val journal=s.snapshot?.instanceId
-        if(page!=5 || !hasProjects || !s.connected || s.stale) projectAutoLoad=null
+        if(page !in setOf(5,8) || !hasProjects || !s.connected || s.stale) projectAutoLoad=null
         if(page !in setOf(0,7) || !hasActions || !s.connected || s.stale) quickAutoLoad=null
         if(!s.busy && s.connected && !s.stale && journal!=null) {
-            if(page==5 && hasProjects && s.projects.isEmpty() && projectAutoLoad!=journal) {
+            if(page in setOf(5,8) && hasProjects && s.projects.isEmpty() && projectAutoLoad!=journal) {
                 projectAutoLoad=journal
                 s.loadProjects()
             }
@@ -600,8 +608,6 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 s.loadQuickActions()
             }
         }
-        if(page==5 && !hasProjects && !s.busy) page=6
-        if(page==7 && !hasActions && !s.busy) page=6
     }
     val historyKind=s.historyKind
     if(historyKind!=null){
@@ -670,29 +676,35 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                     Column(Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement=Arrangement.spacedBy(6.dp)) {
                         railPages.forEach { id ->
-                            NavigationRailItem(selected=page==id, onClick={page=id},
+                            NavigationRailItem(selected=navigation.tab==railPages.indexOf(id), onClick={navigate(id)},
                                 icon={Icon(icons[id],titles[id])},label={Text(when(id) { 4->"Сервисы"; 7->"Действия"; else->titles[id] },maxLines=1)})
                         }
                     }
                 }
-                Body(Modifier.weight(1f),s,page,theme,onTheme,{page=it})
+                pageState.SaveableStateProvider(page) {
+                    if(page==2) ChatScreen(s,Modifier.weight(1f),{navigate(13)},{navigate(8)},{navigate(1)})
+                    else Body(Modifier.weight(1f),s,page,theme,onTheme,navigate)
+                }
             }
         }else{
             // Four stable destinations avoid cramped labels and tiny touch targets
             // on narrow phones. Remaining sections stay one tap away in Menu.
-            val mainPages=listOf(0,2,1,6)
+            val mainPages=ControlNavigation.roots
             Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
                 if (!keyboardOpen) NavigationBar(containerColor=MaterialTheme.colorScheme.surfaceContainerLow) {
                     mainPages.forEach { id ->
                         NavigationBarItem(
-                            selected=if(id==6) page !in 0..2 else page==id,
-                            onClick={page=id},
+                            selected=navigation.tab==mainPages.indexOf(id),
+                            onClick={navigate(id)},
                             icon={Icon(icons[id],titles[id])},
                             label={Text(titles[id],maxLines=1,softWrap=false)})
                     }
                 }
             }) { padding ->
-                Body(Modifier.padding(padding),s,page,theme,onTheme,{page=it})
+                pageState.SaveableStateProvider(page) {
+                    if(page==2) ChatScreen(s,Modifier.padding(padding),{navigate(13)},{navigate(8)},{navigate(1)})
+                    else Body(Modifier.padding(padding),s,page,theme,onTheme,navigate)
+                }
             }
         }
     }
@@ -905,7 +917,7 @@ private fun observationTime(value: String): String =
     }
 }
 
-@Composable private fun TaskResultCard(
+@Composable internal fun TaskResultCard(
     t:Task,s:ControlState,isChat:Boolean,continueChat:(Task)->Unit
 ) {
     val local=s.pending.firstOrNull{it.id==t.id}
@@ -952,7 +964,7 @@ private fun observationTime(value: String): String =
     }
 }
 
-@Composable private fun OfficialChatHandoff(s: ControlState) {
+@Composable internal fun OfficialChatHandoff(s: ControlState) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var open by remember { mutableStateOf(false) }
     var includeContext by remember { mutableStateOf(false) }
@@ -1018,7 +1030,6 @@ private fun observationTime(value: String): String =
 ) {
     val scroll=rememberScrollState()
     val scope=rememberCoroutineScope()
-    LaunchedEffect(page){scroll.scrollTo(0)}
     val snap=s.snapshot
     BoxWithConstraints(modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter) {
         val tabletGrid=maxWidth>=670.dp
@@ -1266,16 +1277,29 @@ private fun observationTime(value: String): String =
                     })
                 }
                 5 -> ProjectsScreen(s,tabletGrid)
+                8 -> CodexScreen(s,tabletGrid)
+                9 -> TaskArchiveScreen(s)
+                10 -> CodexQuotaCard(snap?.codexUsage,s.stale)
+                11 -> ControlCard("Обновления") { UpdateSection(s) }
+                12 -> AutopilotScreen(s)
+                13 -> DialogHistoryScreen(s) { navigate(2) }
                 7 -> QuickActionsSection(s,tabletGrid)
                 6 -> {
-                    ControlCard("Разделы"){
-                        ActionTile("Настройки","Подключение, безопасность и оформление"){navigate(3)}
-                        ActionTile("Инфраструктура","Состояние сервисов и диагностика"){navigate(4)}
-                        if(snap?.features?.contains("project_memory_v1")==true)
-                            ActionTile("Проекты","История решений и изменений"){navigate(5)}
-                        if(snap?.features?.contains("quick_actions_v1")==true)
-                            ActionTile("Быстрые действия","Создание и запуск проверок"){navigate(7)}
+                    ControlCard("Работа") {
+                        ActionTile("Новое поручение","Диагностика и доступные исполнители"){navigate(1)}
+                        ActionTile("Проекты","Репозитории и области работы"){navigate(5)}
+                        ActionTile("Инфраструктура","Наблюдения MONITOR и диагностика"){navigate(4)}
+                        ActionTile("История поручений","Все исполнители и результаты"){navigate(9)}
+                        ActionTile("Быстрые действия","Создать и упорядочить"){navigate(7)}
+                        ActionTile("Автопилот","Полномочия и журнал"){navigate(12)}
                     }
+                    ControlCard("Приложение") {
+                        ActionTile("Лимиты и использование","Данные провайдера"){navigate(10)}
+                        ActionTile("Настройки","Темы, безопасность, подключение"){navigate(3)}
+                        ActionTile("Обновления и подключение","Версия и OTA"){navigate(11)}
+                    }
+                    Text("PHANTOM CONTROL · "+BuildConfig.VERSION_NAME,
+                        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 3 -> {
                     ControlColumns(tabletGrid,start={
@@ -1340,7 +1364,7 @@ private fun observationTime(value: String): String =
 }
 
 @Composable
-private fun CodexQuotaCard(usage:CodexUsage?,offline:Boolean) {
+internal fun CodexQuotaCard(usage:CodexUsage?,offline:Boolean) {
     ControlCard("Квоты ChatGPT") {
         if(usage==null)Text("Сведения о квоте недоступны.")
         else {

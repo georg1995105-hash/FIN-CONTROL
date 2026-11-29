@@ -143,13 +143,15 @@ private fun DecisionEditor(state: ControlState, project: Project, canRequest: Bo
 
 
 @Composable
-private fun DevelopmentSection(state: ControlState, project: Project, canRequest: Boolean) {
+internal fun DevelopmentSection(state: ControlState, project: Project, canRequest: Boolean) {
     val registered = state.developmentCatalog?.projects?.firstOrNull { it.id == project.id }
     val profiles = state.snapshot?.capabilities.orEmpty()
         .filter { it.kind == "chat" }.flatMap { it.models }
         .filter { it.startsWith("codex:") }.distinct()
-    var request by rememberSaveable(project.id) { mutableStateOf("") }
-    var selectedPaths by androidx.compose.runtime.remember(project.id) {
+    var request by rememberSaveable(project.id) { mutableStateOf(state.draft) }
+    val limits=state.developmentCatalog?.limits ?: DevelopmentLimits()
+    LaunchedEffect(state.draft) { if(request!=state.draft) request=state.draft }
+    var selectedPaths by rememberSaveable(project.id) {
         mutableStateOf<List<String>>(emptyList())
     }
     var advanced by rememberSaveable(project.id) { mutableStateOf(false) }
@@ -171,7 +173,7 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
         } else if (registered.base == null) {
             Text("Исполнитель зарегистрирован, но актуальная база проекта недоступна.")
         } else {
-            OutlinedTextField(request, { if (it.length <= 900) request = it }, Modifier.fillMaxWidth(),
+            OutlinedTextField(request, { if (it.length <= limits.requestChars) { request = it; state.editDraft(false,it,"diagnose",null) } }, Modifier.fillMaxWidth(),
                 label = { Text("Что необходимо разработать или исправить") }, minLines = 3, maxLines = 5)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { profileMenu = true }, enabled = canRequest && profiles.isNotEmpty()) {
@@ -194,7 +196,7 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
                     FilterChip(selected = selected,
                         onClick = {
                             selectedPaths = if (selected) selectedPaths - path
-                                else if (selectedPaths.size < 6) selectedPaths + path else selectedPaths
+                                else if (selectedPaths.size < limits.sourcePaths) selectedPaths + path else selectedPaths
                         }, label = { Text(path.substringAfterLast('/')) }, enabled = canRequest)
                 }
             }
@@ -210,7 +212,7 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
             Button(onClick = { state.submitDevelopment(project.id, profile, request, selectedPaths) },
                 enabled = canRequest && !state.developmentNeedsReview &&
                     !state.hasPendingDevelopment(project.id) && profile.isNotBlank() && request.isNotBlank() &&
-                    selectedPaths.isNotEmpty() && selectedPaths.size <= 6) {
+                    selectedPaths.isNotEmpty() && selectedPaths.size <= limits.sourcePaths) {
                 Text("Поручить разработку")
             }
             state.developmentReceipt?.let { receipt ->

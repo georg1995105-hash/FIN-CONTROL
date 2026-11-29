@@ -213,7 +213,6 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
                             OutlinedButton(
                                 onClick = {
                                     state.runQuickAction(action.id)
-                                    showActions()
                                 },
                                 enabled = enabled,
                                 shape = RoundedCornerShape(50),
@@ -232,5 +231,24 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
             Text(if (catalog == null) "Список действий недоступен." else "Создайте свои проверки.")
         }
         TextButton(onClick = showActions) { Text("Настроить действия") }
+        state.quickResult?.let { result ->
+            HorizontalDivider()
+            Text(if (result.state == "succeeded") "Результат проверки" else "Требуется проверка",
+                style = MaterialTheme.typography.titleSmall)
+            if (result.replayed) Text("Сохранённый результат", style = MaterialTheme.typography.labelSmall)
+            result.reports.forEach { report ->
+                Text(quickStepNames.getValue(report.step), style = MaterialTheme.typography.titleSmall)
+                Text(report.description, style = MaterialTheme.typography.bodyMedium)
+            }
+            TextButton(onClick=state::loadQuickActions,enabled=enabled) { Text("Обновить список") }
+        }
+        if(state.quickHistory.isNotEmpty()) {
+            Text("Последние запуски",style=MaterialTheme.typography.titleSmall)
+            state.quickHistory.take(3).forEach { run ->
+                val title=catalog?.actions?.firstOrNull{it.id==run.actionId}?.title ?: "Удалённое действие"
+                Text(title+" — "+if(run.state=="succeeded") "завершено" else "требуется проверка",
+                    style=MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
