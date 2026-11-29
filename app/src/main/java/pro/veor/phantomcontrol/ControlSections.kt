@@ -126,24 +126,6 @@ import androidx.compose.ui.unit.dp
     }
 }
 
-@Composable internal fun AutopilotScreen(state: ControlState) {
-    val status = state.snapshot?.autopilot
-    ControlCard("Автопилот") {
-        Text(when {
-            state.stale || status == null -> "Состояние не подтверждено"
-            status == "disabled" -> "Выключен на CONTROL"
-            else -> "Состояние CONTROL: $status"
-        },style=MaterialTheme.typography.titleMedium)
-        Text("Существующий MONITOR работает независимо от автопилота.")
-        Text("Сервер не объявил возможность управления автоматическим ремонтом.",
-            style=MaterialTheme.typography.bodyMedium)
-    }
-    ControlCard("Полномочия") {
-        Text("Изменения разрешаются серверной политикой. Включение интерфейса не предоставляет прав.")
-        Text("Управляемый ремонт требует проверенных независимых наблюдений, резервной копии, отката и приёмки.")
-    }
-}
-
 @Composable internal fun DialogHistoryScreen(state: ControlState, onSelected: () -> Unit = {}) {
     if(state.snapshot?.features?.contains("conversation_index_v1")==true) {
         IndexedDialogHistory(state,onSelected)

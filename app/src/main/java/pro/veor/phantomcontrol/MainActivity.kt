@@ -124,6 +124,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     var quickSavesConfirmed by mutableIntStateOf(0);private set
     var quickOrder by mutableStateOf<List<String>>(emptyList());private set
     var quickIcons by mutableStateOf<Map<String,String>>(emptyMap());private set
+    var autopilotIntent by mutableStateOf<AutopilotIntent?>(null);private set
+    var autopilotPage by mutableStateOf<AutopilotPage?>(null);private set
     var quickReportOpen by mutableStateOf(false);private set
     private var cachedQuickResultIds:Set<String> = emptySet()
     private val shortcutPrefs=application.getSharedPreferences("quick-shortcuts", android.content.Context.MODE_PRIVATE)
@@ -146,6 +148,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         v.origin?.let{origin=it};hasLocalData=v.origin!=null;storageDamaged=v.damaged;cacheLocked=v.locked;syncWarning=v.syncWarning
         connected=v.connected;stale=v.stale;pending=v.pending;historyPages=v.history;eventPages=v.eventPages
         dialogPage=v.dialogPage;dialogMessages=v.dialogMessages
+        autopilotIntent=v.autopilotIntent;autopilotPage=v.autopilotPage
         cachedQuickResultIds=v.quickResults.map{it.id}.toSet()
         if(v.locked || v.damaged)quickReportOpen=false
         snapshot=v.snapshot?.let{snap->snap.copy(tasks=(pending.map{it.task()}+snap.tasks).distinctBy{it.id})}
@@ -615,6 +618,14 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         if(!connected||busy||stale||task.state !in setOf("queued","paused"))return
         runWork{repository.transition(task.id,"cancel")}
     }
+    fun switchAutopilot(enabled:Boolean) {
+        if(!connected || stale || busy || snapshot?.features?.contains("autopilot_v1")!=true)return
+        runWork {repository.switchAutopilot(enabled)}
+    }
+    fun loadAutopilotEvents(after:Long=0) {
+        if(!connected || stale || busy || snapshot?.features?.contains("autopilot_v1")!=true)return
+        runWork {repository.autopilotEvents(after)}
+    }
     fun transition(task:Task,action:String){
         if(!connected||busy||stale)return
         runWork{repository.transition(task.id,action)}
@@ -643,7 +654,7 @@ private val titles=listOf("Главная","Поручения","Чат","Нас
 internal fun statusLabel(value:String)=when(value){
     "ok"->"Работает";"degraded"->"Нестабильно";"failed"->"Ошибка";"unknown"->"Не проверено"
     "queued"->"В очереди";"running"->"Выполняется";"succeeded"->"Завершено";"needs_review"->"Требуется проверка"
-    "dispatch_started"->"Вызов исполнителя начат";"requeued_before_dispatch"->"Восстановлено до запуска";"disabled"->"Выключен";"cancelled"->"Отменено";"paused"->"Приостановлено";"waiting_connection"->"Ожидает связи";"sent_waiting"->"Отправлено, ожидается статус";else->value
+    "dispatch_started"->"Вызов исполнителя начат";"requeued_before_dispatch"->"Восстановлено до запуска";"disabled"->"Выключен";"enabled"->"Включён";"cancelled"->"Отменено";"paused"->"Приостановлено";"waiting_connection"->"Ожидает связи";"sent_waiting"->"Отправлено, ожидается статус";else->value
 }
 private fun kindLabel(value:String)=when(value){"diagnose"->"Диагностика (только чтение)";"develop"->"Разработка";"chat"->"Чат";else->value}
 private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная диагностика" else value
@@ -880,6 +891,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                                 Text("Автопилот: "+if(s.stale) "Не подтверждён" else statusLabel(snap.autopilot))
                             }
                         }
+                        if(snap?.automation!=null)AutopilotControls(s)
                         if(snap==null)Text(if(s.connected)"Ожидание данных сервера." else
                             "Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.")
                         else {

@@ -69,7 +69,7 @@ def section(label):
     # The same four tabs on phone and tablet; a second tap opens the menu root
     # when returning to its preserved nested stack.
     tap('Меню')
-    target={'Автопилот':'Инфраструктура'}.get(label,label)
+    target=label
     if find_node(dump(),target,actionable=True) is None:
         tap('Меню')
     node_scrolling(target,enabled=True)
@@ -333,7 +333,7 @@ try:
     tap('Главная')
     node_scrolling('Тест платежей');node('Ошибка')
     screenshot('01-home-failure')
-    section('Автопилот')
+    section('Инфраструктура')
     node('Автопилот: Выключен')
     node('Есть подтверждённые отказы')
     node('Нужно установить причину отказа')
@@ -638,6 +638,33 @@ try:
     node_scrolling('qa_scope',reverse=True)
     node_scrolling('Открыть результат',enabled=True);tap('Открыть результат')
     node('Отчёт действия');node('Тестовый ответ');screenshot('29-offline-quick-report');tap('Закрыть отчёт')
+    with server.lock:server.online=True
+    tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    # The owner switch is durable and journal-bound. Fixture repairs no services.
+    with server.lock:
+        server.autopilot_feature=True;server.fail_autopilot_ack_once=True
+    tap('Обновить');section('Автопилот')
+    node('Автопилот выключен');tap('Переключить автопилот')
+    node('Повторить запрос автопилота')
+    with server.lock:
+        assert server.autopilot_enabled and server.autopilot_revision==1
+        first_autopilot_id=next(iter(server.autopilot_changes))
+    adb('shell','am','force-stop',PKG);start()
+    node('Повторить запрос автопилота');tap('Повторить запрос автопилота')
+    node('Автопилот включён')
+    with server.lock:
+        assert len(server.autopilot_changes)==1 and next(iter(server.autopilot_changes))==first_autopilot_id
+    tap('Переключить автопилот');node('Автопилот выключен')
+    node_scrolling('Начало журнала',enabled=True);tap('Начало журнала')
+    node_scrolling('Включён владельцем',reverse=True);node_scrolling('Выключен')
+    screenshot('30-autopilot-durable-switch')
+    with server.lock:
+        assert not server.autopilot_enabled and server.autopilot_revision==2 and len(server.autopilot_events)==2
+        server.online=False
+    adb('shell','am','force-stop',PKG);start()
+    node_scrolling('Автопилот: состояние не подтверждено',reverse=True)
+    node_scrolling('Сохранённая страница · актуальность не подтверждена')
+    screenshot('31-autopilot-offline-journal')
     with server.lock:server.online=True
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     with server.lock:server.token=None

@@ -22,12 +22,23 @@ class ControlNavigationTest {
     @Test fun pairingKeepsSettingsWhileStartupRestoresTheJournalAndReplacementDoesNotLeakIt() {
         val settings=ControlNavigation().select(6).select(3)
         assertEquals(settings,settings.bindJournal(null,"new",""))
+        assertEquals(settings,settings.bindJournal(null,null,""))
         val dialogs=ControlNavigation().select(2).select(10)
         assertEquals(dialogs,ControlNavigation().bindJournal(null,"cached",dialogs.encode()))
         assertEquals(ControlNavigation(),settings.bindJournal("old","new",""))
         assertEquals(ControlNavigation(),dialogs.bindJournal("cached",null,""))
         assertEquals(ControlNavigation(),dialogs.bindJournal("cached","cached",dialogs.encode(),true))
         assertEquals(dialogs,dialogs.bindJournal("cached","cached",settings.encode()))
+    }
+    @Test fun settingsAndDialogHistoryUseTheirOwningTabs() {
+        val settings=ControlNavigation().select(3)
+        assertEquals(3,settings.tab);assertEquals(3,settings.page)
+        assertEquals(0,settings.select(0).page)
+        val dialogs=settings.select(13)
+        assertEquals(1,dialogs.tab);assertEquals(13,dialogs.page)
+        assertEquals(3,dialogs.select(6).page)
+        assertEquals(0,ControlNavigation.restore("0||0,3|2|8|6").select(0).page)
+        assertEquals(3,ControlNavigation.restore("0||0,3|2|8|6").page)
     }
     @Test fun corruptedOrInvalidSavedStateFallsBackSafely() {
         for (value in listOf("", "9||0|2|8|6", "0||0|2|8|6,99", "0||0|2|8|6,2"))

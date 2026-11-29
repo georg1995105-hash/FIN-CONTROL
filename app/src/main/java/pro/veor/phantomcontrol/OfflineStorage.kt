@@ -78,6 +78,7 @@ internal data class LocalRecord(
     val dialogPage: DialogPage? = null, val dialogMessages: List<DialogMessages> = emptyList(),
     val quickCatalog:QuickCatalog?=null,val quickHistory:List<QuickRunHistory> = emptyList(),
     val quickResults:List<QuickRunResult> = emptyList(),
+    val autopilotIntent:AutopilotIntent?=null,val autopilotPage:AutopilotPage?=null,
 ) {
     fun lookupIds():List<String> = (pending.map{it.id}+listOfNotNull(composer.pendingId)).distinct()
     override fun toString()="LocalRecord(redacted)"
@@ -119,10 +120,11 @@ private fun Snapshot.json()=JSONObject().put("services",array(services.map{JSONO
     .put("assessment",assessment?.toJson()?:JSONObject.NULL)
     .put("codexUsage",codexUsage?.toJson()?:JSONObject.NULL)
     .put("work",work?.toJson()?:JSONObject.NULL)
+    .put("automation",automation?.json()?:JSONObject.NULL)
 private fun JSONObject.snapshot()=Snapshot(getJSONArray("services").objects().map{ServiceStatus(it.getString("name"),it.getString("state"),it.getString("detail"))},
     getJSONArray("capabilities").objects().map{Capability(it.getString("kind"),it.getJSONArray("models").strings())},
     getJSONArray("tasks").objects().map{Task(it.getString("id"),it.getString("kind"),it.getString("state"),it.getString("title"),it.getString("result"),it.optional("parent"),it.optional("model"))},
-    getString("at"),getString("autopilot"),getJSONArray("features").strings().toSet(),optional("instance"),optJSONObject("assessment")?.readAssessment(),optionalCodexUsage(),optJSONObject("work")?.readWorkSnapshot(getString("instance"))).also{it.assessment?.validate(it.services)}
+    getString("at"),getString("autopilot"),getJSONArray("features").strings().toSet(),optional("instance"),optJSONObject("assessment")?.readAssessment(),optionalCodexUsage(),optJSONObject("work")?.readWorkSnapshot(getString("instance")),optJSONObject("automation")?.readAutopilot(getString("instance"))).also{it.assessment?.validate(it.services)}
 private fun PendingRequest.json()=JSONObject().put("id",id).put("kind",kind).put("model",model).put("title",title).put("parent",parentId?:JSONObject.NULL)
     .put("attempted",attempted).put("ack",acknowledged).put("blocked",blocked)
 private fun JSONObject.pending()=PendingRequest(getString("id"),getString("kind"),getString("model"),getString("title"),optional("parent"),
@@ -178,6 +180,8 @@ private fun LocalRecord.json()=JSONObject().put("version",1).put("origin",origin
     .put("quickCatalog",quickCatalog?.json()?:JSONObject.NULL)
     .put("quickHistory",snapshot?.instanceId?.let{quickHistory.quickJson(it)}?:JSONObject.NULL)
     .put("quickResults",array(quickResults.map{it.offlineJson()}))
+    .put("autopilotIntent",autopilotIntent?.json()?:JSONObject.NULL)
+    .put("autopilotPage",autopilotPage?.json()?:JSONObject.NULL)
 private fun JSONObject.record():LocalRecord {
     require(getInt("version")==1)
     val pending=getJSONArray("pending").objects().map{it.pending()}
@@ -210,9 +214,11 @@ private fun JSONObject.record():LocalRecord {
     val quickHistory=optJSONObject("quickHistory")?.quickHistory(requireNotNull(snapshot?.instanceId)).orEmpty()
     val quickResults=optJSONArray("quickResults")?.objects()?.map{it.cachedQuickResult()}.orEmpty()
     require(quickResults.size<=4 && quickResults.distinctBy{it.id}.size==quickResults.size)
+    val autopilotIntent=optJSONObject("autopilotIntent")?.readAutopilotIntent()?.also{require(it.instance==snapshot?.instanceId)}
+    val autopilotPage=optJSONObject("autopilotPage")?.let{it.readAutopilotPage(requireNotNull(snapshot?.instanceId),it.getLong("after"))}
     return LocalRecord(ControlEndpoint.normalize(getString("origin")),token,getLong("expires"),
         snapshot,pending,getBoolean("locked"),optJSONObject("composer")?.composer()?:ComposerState(),history,events,
-        quickSave,quickRuns,developmentPending,dialogPage,dialogMessages,quickCatalog,quickHistory,quickResults)
+        quickSave,quickRuns,developmentPending,dialogPage,dialogMessages,quickCatalog,quickHistory,quickResults,autopilotIntent,autopilotPage)
 }
 
 /** Single encrypted, atomically replaced record. No pairing code, plaintext token or backup. */

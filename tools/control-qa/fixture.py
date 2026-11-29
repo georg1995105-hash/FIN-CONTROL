@@ -79,6 +79,8 @@ class Fixture(ThreadingHTTPServer):
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
+        self.autopilot_enabled=False;self.autopilot_feature=False;self.autopilot_revision=0
+        self.autopilot_changes={};self.autopilot_events=[];self.fail_autopilot_ack_once=False
         self.advanced_quick=False;self.quick_order=[];self.layout_revision=0;self.layout_changes={}
         self.quick_actions={}
         self.quick_runs={}
@@ -90,6 +92,14 @@ class Fixture(ThreadingHTTPServer):
         tls.minimum_version=ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert,key)
         self.socket=tls.wrap_socket(self.socket,server_side=True)
+    def automation(self):
+        # Synthetic contract fixture. This does not run a real repair.
+        return {'instance_id':self.instance_id,'state':'on' if self.autopilot_enabled else 'off',
+            'enabled':self.autopilot_enabled,'revision':self.autopilot_revision,'executor_ready':True,'can_enable':True,
+            'observed_at':time.time(),'reason':None,
+            'policy':{'id':'control-api-recovery-v1','sha256':'a'*64,'version':1,'runbook':'control-api-restart',
+                'target':'phantom-control-api.service','scope':'control-api','source_sha':'b'*40,'acceptance_sha256':'c'*64,
+                'permissions':['restart:phantom-control-api.service'],'max_repairs_per_6h':1}}
     def issue(self):
         with self.lock:
             self.code=secrets.token_urlsafe(32)
@@ -142,6 +152,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/status':
                 status={'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]}
+                if self.server.autopilot_feature:
+                    status['features'].append('autopilot_v1');status['automation']=self.server.automation()
+                    status['autopilot']='enabled' if self.server.autopilot_enabled else 'disabled'
                 if self.server.advanced_quick:status['features'].append('quick_actions_v3')
                 if self.server.dialogs_enabled:status['features'].append('conversation_index_v1')
                 if self.server.work_enabled:
@@ -164,6 +177,28 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.code=None;self.server.token=secrets.token_urlsafe(32)
                 return self.respond(200,{'token':self.server.token,'expires_in':43200})
             if not self.authorized():return self.respond(401,{})
+            if self.path in ('/v1/autopilot/switch','/v1/autopilot/events'):
+                if not self.server.autopilot_feature:return self.respond(404,{})
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                if self.path.endswith('/events'):
+                    events=[event for event in self.server.autopilot_events if event['seq']>b['after']]
+                    return self.respond(200,{'instance_id':self.server.instance_id,'events':events[:64],
+                        'next_after':events[:64][-1]['seq'] if events else b['after'],'has_more':len(events)>64})
+                prior=self.server.autopilot_changes.get(b['request_id'])
+                if prior:
+                    if prior['body']!=b:return self.respond(409,{})
+                    return self.respond(200,prior['result'])
+                if b['revision']!=self.server.autopilot_revision or b['policy_sha256']!='a'*64:return self.respond(409,{})
+                self.server.autopilot_revision+=1;self.server.autopilot_enabled=b['enabled']
+                result={**b,'revision':self.server.autopilot_revision}
+                self.server.autopilot_changes[b['request_id']]={'body':b,'result':result}
+                self.server.autopilot_events.append({'seq':len(self.server.autopilot_events)+1,
+                    'request_id':b['request_id'],'phase':'enabled' if b['enabled'] else 'disabled',
+                    'at':time.time(),'detail':'owner_switch'})
+                if self.server.fail_autopilot_ack_once:
+                    self.server.fail_autopilot_ack_once=False
+                    return self.respond(503,{'error':'Synthetic lost autopilot acknowledgement'})
+                return self.respond(200,result)
             if self.path.startswith('/v1/dialogs/'):
                 if not self.server.dialogs_enabled:return self.respond(404,{})
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})

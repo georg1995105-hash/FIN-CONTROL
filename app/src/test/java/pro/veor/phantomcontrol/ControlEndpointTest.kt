@@ -60,6 +60,14 @@ class ControlEndpointTest {
             }
         }
     }
+    @Test fun autopilotRoutesNeverAcceptCommandsOrOtherTargets(){
+        listOf("/v1/autopilot","/v1/autopilot/switch","/v1/autopilot/events").forEach{ path ->
+            assertEquals("https://example.test/phantom-control"+path,ControlEndpoint.url("https://example.test/phantom-control",path).toString())
+        }
+        listOf("/v1/autopilot/shell","/v1/autopilot/restart","/v1/autopilot/switch?enabled=true").forEach{ path ->
+            assertTrue(runCatching{ControlEndpoint.url("https://example.test",path)}.isFailure)
+        }
+    }
     @Test fun refusesArbitraryRoute(){
         assertTrue(runCatching{ControlEndpoint.url("https://example.test","//evil.test/x")}.isFailure)
     }

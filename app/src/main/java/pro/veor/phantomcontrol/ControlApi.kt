@@ -10,7 +10,7 @@ import org.json.JSONArray
 data class ServiceStatus(val name: String, val state: String, val detail: String)
 data class Capability(val kind: String, val models: List<String>)
 data class Task(val id: String, val kind: String, val state: String, val title: String, val result: String, val parentId: String? = null, val model:String?=null)
-data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet(), val instanceId:String? = null, val assessment:Assessment? = null, val codexUsage:CodexUsage? = null, internal val work:WorkSnapshot? = null)
+data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet(), val instanceId:String? = null, val assessment:Assessment? = null, val codexUsage:CodexUsage? = null, internal val work:WorkSnapshot? = null, internal val automation:AutopilotState? = null)
 class ApiHttpException(val status:Int): Exception("Сервер отклонил запрос (HTTP $status).")
 class ControlApi private constructor(origin: String, internal val token: String?, internal val expiresAt:Long=0) {
     private val endpoint = ControlEndpoint.normalize(origin)
@@ -99,8 +99,17 @@ class ControlApi private constructor(origin: String, internal val token: String?
         }else null
         return Snapshot(services, caps, recent+extra, s.optString("observed_at"), s.getString("autopilot"),features,instance,assessment,
             if ("codex_usage_v1" in features) s.optionalCodexUsage() else null,
-            if("task_envelope_v1" in features) s.getJSONObject("work").readWorkSnapshot(requireNotNull(instance)) else null)
+            if("task_envelope_v1" in features) s.getJSONObject("work").readWorkSnapshot(requireNotNull(instance)) else null,
+            if("autopilot_v1" in features) s.getJSONObject("automation").readAutopilot(requireNotNull(instance)) else null)
     }
+    internal fun switchAutopilot(intent:AutopilotIntent) {
+        val result=request("/v1/autopilot/switch",intent.validate().json())
+        require(result.getString("instance_id")==intent.instance && result.getString("request_id")==intent.id &&
+            result.getLong("revision")==intent.revision+1 && result.getBoolean("enabled")==intent.enabled)
+        require(!intent.enabled || result.getString("policy_sha256")==intent.policy)
+    }
+    internal fun autopilotEvents(instance:String,after:Long)=request("/v1/autopilot/events",
+        JSONObject().put("instance_id",instance).put("after",after)).readAutopilotPage(instance,after)
     fun history(kind:String,instanceId:String,before:String?):TaskHistoryPage {
         require(kind in setOf("chat","diagnose")&&java.util.UUID.fromString(instanceId).toString()==instanceId)
         require(before==null||java.util.UUID.fromString(before).toString()==before)

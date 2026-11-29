@@ -17,6 +17,8 @@ internal data class ControlNavigation(
             })
             return copy(tab = root, previousTabs = (previousTabs + tab).takeLast(16))
         }
+        val owner=ownerTab(destination)
+        if(owner!=tab)return select(roots[owner]).select(destination)
         if (page == destination) return this
         return copy(stacks = stacks.mapIndexed { i, stack ->
             if (i == tab) stack.take(15) + destination else stack
@@ -31,8 +33,9 @@ internal data class ControlNavigation(
     }
     /** Pairing keeps its open Settings page; a restored/different journal owns its saved stacks. */
     fun bindJournal(previous: String?, next: String?, saved: String, locked: Boolean = false): ControlNavigation = when {
-        locked || next == null -> ControlNavigation()
+        locked -> ControlNavigation()
         previous == next -> this
+        next == null -> ControlNavigation()
         previous == null && saved.isEmpty() -> this
         else -> restore(saved)
     }
@@ -40,6 +43,12 @@ internal data class ControlNavigation(
         stacks.map { it.joinToString(",") }).joinToString("|")
     companion object {
         val roots = listOf(0, 2, 8, 6)
+        private fun ownerTab(destination:Int)=when(destination) {
+            0,14->0
+            2,13->1
+            8->2
+            else->3
+        }
         fun restore(value: String): ControlNavigation = runCatching {
             require(value.length <= 512)
             val parts = value.split('|')
@@ -53,7 +62,13 @@ internal data class ControlNavigation(
                 require(stack.size in 1..16 && stack.first() == roots[i] &&
                     stack.drop(1).all { it in 0..14 && it !in roots })
             }
-            ControlNavigation(tab, stacks, previous)
+            // Early source candidates allowed Settings in Home's stack.
+            // Retain valid stacks and move the visible legacy child to its owner.
+            val visible=stacks[tab].last()
+            val owned=stacks.mapIndexed { i,stack -> stack.filter{ownerTab(it)==i} }
+            val owner=ownerTab(visible)
+            val normalized=ControlNavigation(owner,owned,previous)
+            if(visible in roots || normalized.page==visible)normalized else normalized.select(visible)
         }.getOrDefault(ControlNavigation())
     }
 }

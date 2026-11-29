@@ -18,7 +18,7 @@ internal data class LocalView(val origin:String?=null,val connected:Boolean=fals
     val pending:List<PendingRequest> = emptyList(),val stale:Boolean=true,val damaged:Boolean=false,val locked:Boolean=false,val syncWarning:Boolean=false,val composer:ComposerState?=null,val history:List<TaskHistoryPage> = emptyList(),val eventPages:List<CachedTaskEvents> = emptyList(),val developmentPending:PendingDevelopment? = null,
     val dialogPage:DialogPage?=null,val dialogMessages:List<DialogMessages> = emptyList(),
     val quickCatalog:QuickCatalog?=null,val quickHistory:List<QuickRunHistory> = emptyList(),
-    val quickResults:List<QuickRunResult> = emptyList())
+    val quickResults:List<QuickRunResult> = emptyList(),val autopilotIntent:AutopilotIntent?=null,val autopilotPage:AutopilotPage?=null)
 
 internal class ControlRepository private constructor(private val context:Context) {
     companion object {
@@ -47,7 +47,9 @@ internal class ControlRepository private constructor(private val context:Context
             if(damaged||r?.locked==true)emptyList() else r?.dialogMessages.orEmpty(),
             if(damaged||r?.locked==true)null else r?.quickCatalog,
             if(damaged||r?.locked==true)emptyList() else r?.quickHistory.orEmpty(),
-            if(damaged||r?.locked==true)emptyList() else r?.quickResults.orEmpty())
+            if(damaged||r?.locked==true)emptyList() else r?.quickResults.orEmpty(),
+            if(damaged||r?.locked==true)null else r?.autopilotIntent,
+            if(damaged||r?.locked==true)null else r?.autopilotPage)
     }
     private fun loadLocked(){
         if(loaded)return
@@ -238,6 +240,27 @@ internal class ControlRepository private constructor(private val context:Context
             if (error.status == 401 || error.status == 409) try { syncLocked() } catch (_: Exception) {}
             throw error
         }
+    }
+    suspend fun switchAutopilot(enabled:Boolean)=capabilityRequest("autopilot_v1") { client,instance ->
+        require(fresh){"Актуальное состояние не подтверждено."}
+        val current=checkNotNull(record)
+        val status=checkNotNull(current.snapshot?.automation).validate(instance)
+        val intent=prepareAutopilotIntent(current.autopilotIntent,status,enabled)
+        save(current.copy(autopilotIntent=intent))
+        try { client.switchAutopilot(intent) }
+        catch(error:Exception) {
+            if(error is ApiHttpException && error.status in setOf(400,403,404,409))
+                save(checkNotNull(record).copy(autopilotIntent=null))
+            fresh=false;publish()
+            throw error
+        }
+        save(checkNotNull(record).copy(autopilotIntent=null))
+        // A durable acknowledgement is historical. Read current state before displaying ON/OFF.
+        fresh=false;publish();syncLocked()
+    }
+    suspend fun autopilotEvents(after:Long)=capabilityRequest("autopilot_v1") { client,instance ->
+        val page=client.autopilotEvents(instance,after)
+        save(checkNotNull(record).copy(autopilotPage=page))
     }
     suspend fun projectCatalog() = capabilityRequest("project_memory_v1") { client, instance -> client.projects(instance) }
     suspend fun dialogs(query:String,before:String?) = capabilityRequest("conversation_index_v1") { client, instance ->
