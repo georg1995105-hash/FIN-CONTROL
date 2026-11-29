@@ -39,11 +39,16 @@ internal fun UpdateSection(state: ControlState) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val name = pending
         pending = null
-        if (name != null && state.connected && context.packageManager.canRequestPackageInstalls()) {
-            val apk = File(File(context.cacheDir, "updates"), name)
-            if (apk.isFile) install(apk) else error = "Загрузите APK заново."
-        } else if(name != null) {
-            error = "Установка обновления не разрешена."
+        if (name != null) {
+            if (context.packageManager.canRequestPackageInstalls()) {
+                try {
+                    install(verifiedStagedUpdate(context, name))
+                } catch (_: Exception) {
+                    error = "Сохранённое обновление повреждено или устарело. Загрузите APK заново."
+                }
+            } else {
+                error = "Установка обновления не разрешена."
+            }
         }
     }
 
