@@ -22,7 +22,9 @@ object ControlEndpoint {
     fun url(origin: String, path: String): URL {
         require(path in setOf("/v1/status", "/v1/tasks", "/v1/session", "/v1/session/revoke", "/v1/tasks/cancel", "/v1/tasks/pause", "/v1/tasks/resume", "/v1/tasks/lookup", "/v1/tasks/events", "/v1/tasks/history",
             "/v1/projects", "/v1/projects/history", "/v1/projects/decisions",
-            "/v1/updates/manifest", "/v1/updates/apk"))
+            "/v1/updates/manifest", "/v1/updates/apk",
+            "/v1/actions", "/v1/actions/save", "/v1/actions/delete",
+            "/v1/actions/run", "/v1/actions/history"))
         return URI(normalize(origin) + path).toURL()
     }
 }
