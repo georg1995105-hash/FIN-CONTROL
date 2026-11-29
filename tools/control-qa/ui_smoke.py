@@ -75,12 +75,13 @@ def section(label):
     else:
         tap({'Автопилот':'Сервисы', 'Быстрые действия':'Действия'}.get(label,label))
 
-def node_scrolling(text, max_swipes=5):
+def node_scrolling(text, max_swipes=5, *, reverse=False, enabled=False):
     for attempt in range(max_swipes+1):
-        try:return node(text,limit=5)
+        try:return node(text,limit=5,enabled=enabled)
         except AssertionError:
             if attempt==max_swipes:raise
-            swipe_up()
+            if reverse:swipe_down()
+            else:swipe_up()
     raise AssertionError('Cannot reach element: '+text)
 
 def tap_task_events():
@@ -277,16 +278,17 @@ try:
         assert server.token is None and len(server.tasks)==1
     enter('Одноразовый код',server.issue());tap('Подключить')
     node('Сеанс активен. Срок действия до 12 часов.')
-    tap('Задачи');node('qa_readonly')
+    tap('Задачи');node_scrolling('qa_readonly')
     # Fetch a verified event page after re-enrollment, then prove encrypted offline persistence.
     tap_task_events();node('Вызов исполнителя начат');tap('Закрыть')
     with server.lock:server.online=False
     adb('shell','am','force-stop',PKG);start()
-    tap('Задачи');node('Нет актуальных данных сервера');node('qa_readonly')
+    tap('Задачи');node('Нет актуальных данных сервера');node_scrolling('qa_readonly')
     tap_task_events();node('Сохранённые этапы — нет связи с сервером.');node('Вызов исполнителя начат')
     screenshot('11-offline-events');tap('Закрыть')
     with server.lock:server.online=True
-    tap('Обновить');node('qa_readonly')
+    node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    node_scrolling('qa_readonly')
     # Real Android client, synthetic provider only: independent threads and selected context.
     tap('Чат');node('Без предыдущего контекста')
     tap('Выбрать модель');tap('codex:fixture-01');tap('codex:fixture-01/ultra')
@@ -353,11 +355,12 @@ try:
     with server.lock:server.online=False
     tap('Обновить');node('Нет актуальных данных сервера')
     tap('Задачи')
-    enter('Поручение','qa_offline');tap('Сохранить поручение');node('Ожидает связи')
+    enter('Поручение','qa_offline');tap('Сохранить поручение')
+    node_scrolling('qa_offline');node_scrolling('Ожидает связи')
     with server.lock:assert not any(t['title']=='qa_offline' for t in server.tasks.values())
     adb('shell','am','force-stop',PKG);start()
     node('Нет актуальных данных сервера')
-    tap('Задачи');node('qa_offline');node('Ожидает связи')
+    tap('Задачи');node_scrolling('qa_offline');node_scrolling('Ожидает связи')
     tap('Главная')
     with server.lock:server.online=True;server.drop_once=True
     tap('Обновить')
@@ -378,7 +381,16 @@ try:
     recovered=wait_task('qa_offline')
     # Task identity remains on the server; the compact UI intentionally hides raw UUIDs.
     assert recovered['id'] in server.tasks
-    node('Диагностика выполнена без изменений',45)
+    node_scrolling('Диагностика выполнена без изменений')
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        with server.lock:
+            completed=server.tasks[recovered['id']]
+            if completed['state']=='succeeded':
+                assert completed['result']=='Диагностика выполнена без изменений'
+                break
+        time.sleep(.5)
+    else:raise AssertionError('Recovered task never completed on fixture')
     with server.lock:assert sum(t['title']=='qa_offline' for t in server.tasks.values())==1
     screenshot('06-offline-recovery')
     # Older server history, beyond the recent list, and its encrypted offline page.
