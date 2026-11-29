@@ -118,7 +118,7 @@ def main(cert,key,older,current,manifest):
     next_apk=pathlib.Path(current)
     data=next_apk.read_bytes()
     assert len(data)==release['bytes'] and hashlib.sha256(data).hexdigest()==release['apkSha256']
-    assert release['versionCode']==14 and release['channel']=='candidate'
+    assert release['versionCode']==15 and release['channel']=='candidate'
     service=Fixture(cert,key,prefix='/phantom-control')
     service.RequestHandlerClass=OtaHandler
     service.update_manifest=release
@@ -126,7 +126,7 @@ def main(cert,key,older,current,manifest):
     thread=threading.Thread(target=service.serve_forever,daemon=True);thread.start()
     try:
         adb('install','-r',str(prior),timeout=140)
-        assert installed_version(13,15), 'Initial signed release was not version 13'
+        assert installed_version(14,15), 'Initial signed release was not version 14'
         # This is a disposable emulator: explicitly permit system package install
         # while retaining the genuine Android Package Installer confirmation.
         adb('shell','appops','set',PKG,'REQUEST_INSTALL_PACKAGES','allow')
@@ -142,7 +142,7 @@ def main(cert,key,older,current,manifest):
         wait_for(selected_graphite)
         screenshot('01-prior-version-theme')
         tap('Проверить обновления')
-        locate('Доступен кандидат 0.1.0-alpha14',actionable=False)
+        locate('Доступен кандидат 0.1.0-alpha15',actionable=False)
         screenshot('02-update-offered')
         tap('Загрузить и установить')
         # Never grant silent installation: the actual OS confirmation is required.
@@ -153,13 +153,13 @@ def main(cert,key,older,current,manifest):
         x1,y1,x2,y2=map(int,re.findall(r'\d+',button.get('bounds')))
         screenshot('03-system-installer')
         adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
-        assert installed_version(14,100), 'Android did not install the new APK'
+        assert installed_version(15,100), 'Android did not install the new APK'
         adb('shell','am','start','-W','-n',PKG+'/.MainActivity')
         tap('Настройки',scroll=False)
         locate('Графит')
         wait_for(selected_graphite)
         screenshot('04-upgraded-app')
-        (OUT/'result.txt').write_text('SIGNED_LAB_OTA_UPGRADE_13_TO_14_PASS; SYSTEM_INSTALLER_CONFIRMED; SETTINGS_PRESERVED\n')
+        (OUT/'result.txt').write_text('SIGNED_LAB_OTA_UPGRADE_14_TO_15_PASS; SYSTEM_INSTALLER_CONFIRMED; SETTINGS_PRESERVED\n')
         print((OUT/'result.txt').read_text())
     except BaseException:
         screenshot('failure')
