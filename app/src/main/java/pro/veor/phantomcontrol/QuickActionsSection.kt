@@ -3,6 +3,7 @@ package pro.veor.phantomcontrol
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -92,11 +93,15 @@ internal fun QuickActionsSection(state: ControlState) {
                     OutlinedTextField(title,{if(it.length<=80)title=it},
                         label={Text("Название")},singleLine=true)
                     catalog.available.forEach { step ->
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            Checkbox(checked=step in selected,
-                                onCheckedChange={checked ->
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(
+                                value=step in selected,
+                                onValueChange={checked ->
                                     selected=if(checked && selected.size<4) selected+step else selected-step
-                                })
+                                }),
+                            verticalAlignment=Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked=step in selected, onCheckedChange=null)
                             Text(quickStepNames[step]?:step)
                         }
                     }
