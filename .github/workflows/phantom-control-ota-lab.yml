@@ -7,6 +7,9 @@ on:
       - "tools/control-qa/build_lab_ota.py"
       - ".github/workflows/phantom-control-ota-lab.yml"
   workflow_dispatch:
+concurrency:
+  group: phantom-control-ota-lab-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
