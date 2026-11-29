@@ -1,9 +1,27 @@
 name: PHANTOM CONTROL production acceptance
 on:
   workflow_dispatch:
-  push:
-    branches: [work/phantom-control-20261128]
-    paths: [".github/workflows/phantom-control-production-e2e.yml"]
+    inputs:
+      signed_run:
+        description: Successful existing signed-candidate run ID
+        required: true
+        type: string
+      source_sha:
+        description: Exact signed APK source commit
+        required: true
+        type: string
+      apk_sha256:
+        description: Exact APK SHA-256 from verification.json
+        required: true
+        type: string
+      version_code:
+        description: Verified Android versionCode
+        required: true
+        type: string
+      version_name:
+        description: Verified Android versionName
+        required: true
+        type: string
 concurrency:
   group: phantom-control-production-acceptance
   cancel-in-progress: false
@@ -15,24 +33,16 @@ jobs:
     if: github.repository == 'georg1995105-hash/FIN-CONTROL' && github.ref == 'refs/heads/work/phantom-control-20261128'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      PC_ACCEPT_RUN: ${{ inputs.signed_run }}
+      PC_ACCEPT_SOURCE: ${{ inputs.source_sha }}
+      PC_ACCEPT_DIGEST: ${{ inputs.apk_sha256 }}
+      PC_ACCEPT_CODE: ${{ inputs.version_code }}
+      PC_ACCEPT_NAME: ${{ inputs.version_name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: phantom-control-signed-candidate
-          run-id: '46287200772'
-          github-token: ${{ github.token }}
-          path: candidate
-      - name: Verify the original APK without rebuilding or resigning
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
-          python3 -B tools/verify_phantom_control_release.py candidate/phantom-control.apk \
-            --build-tools "$ANDROID_HOME/build-tools/35.0.0" \
-            --expected-sha256 b6a26375326e5968635d9b59a03ab35f604d360d82fbd69e19a001ccee493cbe \
-            --certificate-sha256 95492ab0b868d7e32547506caca265723613d61404262a7ba1670ad9615179d9 \
-            --version-code 27 --version-name 1.0.2
       - name: Preflight owner acceptance access before booting an emulator
         env:
           PC_ACCEPTANCE_ENDPOINT: ${{ vars.PC_ACCEPTANCE_ENDPOINT }}
@@ -48,6 +58,22 @@ jobs:
           if not re.fullmatch(r'[A-Za-z0-9_-]{43}', os.environ.get('PC_CONTROL_E2E_PAIR', '')):
               sys.exit('ACCEPTANCE_ACCESS_BLOCKED: one-time owner pairing credential is unavailable; not an application failure')
           PY
+      - name: Verify exact signing run and mandatory jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B -m unittest discover -s tools -p 'test_control_production_gate.py' -v
+          python3 -B tools/control_production_gate.py run
+      - uses: actions/download-artifact@v4
+        with:
+          name: phantom-control-signed-candidate
+          run-id: ${{ inputs.signed_run }}
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify original bytes and official signing identity without rebuilding
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          python3 -B tools/control_production_gate.py artifact --build-tools "$ANDROID_HOME/build-tools/35.0.0"
       - name: Enable hosted emulator acceleration
         run: |
           test -e /dev/kvm

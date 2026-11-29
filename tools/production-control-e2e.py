@@ -9,8 +9,7 @@ import urllib.request
 
 import verify_phantom_control_device as device
 
-SOURCE = '3e5c90d591aef6dc4bcf9f912ba95ee03bb2c52a'
-DIGEST = 'b6a26375326e5968635d9b59a03ab35f604d360d82fbd69e19a001ccee493cbe'
+from control_production_gate import selection, artifact_metadata
 OUT = pathlib.Path('control-production-evidence')
 stage = 'artifact'
 
@@ -19,24 +18,29 @@ def visible(label, *, actionable=False, timeout=15):
     return device.wait_for(lambda root: device.find_node(root, label, actionable=actionable), timeout)
 
 
-def scroll_to(label, *, actionable=False):
+def scroll_to(label, *, actionable=False,reverse=False):
     for attempt in range(12):
         try:
             return visible(label, actionable=actionable, timeout=3)
         except RuntimeError:
             if attempt == 11:
                 raise
-            device.swipe_up()
+            from ui_nodes import scroll_gesture
+            width,height=device.png_dimensions(device.adb('exec-out','screencap','-p'))
+            root=device.ET.fromstring(device.window_dump())
+            device.adb('shell','input','swipe',*map(str,scroll_gesture(root,width,height,reverse=reverse)),'350')
 
 
 def settings():
     device.tap('Меню')
-    device.tap('Настройки')
+    if device.find_node(device.ET.fromstring(device.window_dump()),'Настройки',actionable=True) is None:device.tap('Меню')
+    device.tap_node(scroll_to('Настройки',actionable=True))
 
 
 def history():
     device.tap('Меню')
-    device.tap('Быстрые действия')
+    if device.find_node(device.ET.fromstring(device.window_dump()),'Быстрые действия',actionable=True) is None:device.tap('Меню')
+    device.tap_node(scroll_to('Быстрые действия',actionable=True))
     device.tap('Обновить список')
     scroll_to('Последние запуски')
     scroll_to('MONITOR — завершено')
@@ -51,8 +55,10 @@ def main():
     assert endpoint == 'https://codex.veor.pro/phantom-control'
     code = os.environ.pop('PC_CONTROL_E2E_PAIR')
     assert re.fullmatch(r'[A-Za-z0-9_-]{43}', code)
-    apk, metadata = device.verified_artifact(pathlib.Path('candidate'), SOURCE)
-    assert metadata['apkSha256'] == DIGEST
+    expected=selection(os.environ)
+    metadata=artifact_metadata(pathlib.Path('candidate'),expected)
+    apk, actual = device.verified_artifact(pathlib.Path('candidate'), expected['source'])
+    assert metadata==actual
     OUT.mkdir(exist_ok=True)
     # The imported launcher helper may capture an emulator launcher ANR. Keep
     # those diagnostics private; never include full authenticated screens.
@@ -84,7 +90,7 @@ def main():
     visible('Сеанс активен. Срок действия до 12 часов.', timeout=45)
     stage = 'MONITOR from Home'
     device.tap('Главная')
-    device.tap_node(scroll_to('MONITOR', actionable=True))
+    device.tap_node(scroll_to('MONITOR', actionable=True,reverse=True))
     scroll_to('Результат проверки')
     scroll_to('Состояние сервисов')
     description = device.wait_for(lambda root: next((n.get('text') for n in root.iter('node')
@@ -100,14 +106,14 @@ def main():
     settings()
     visible('Сеанс активен. Срок действия до 12 часов.')
     device.tap('Главная')
-    scroll_to('MONITOR', actionable=True)
+    scroll_to('MONITOR', actionable=True,reverse=True)
     history()
     stage = 'revoke test enrollment'
     settings()
     device.tap('Выйти')
     visible('Одноразовый код', timeout=45)
-    result = {'passed': True, 'apkSourceSha': SOURCE, 'apkSha256': DIGEST,
-              'workflowSha': os.environ['GITHUB_SHA'], 'versionName': '1.0.2', 'versionCode': 27,
+    result = {'passed': True, 'apkSourceSha': expected['source'], 'apkSha256': expected['digest'],
+              'workflowSha': os.environ['GITHUB_SHA'], 'versionName': metadata['versionName'], 'versionCode': metadata['versionCode'],
               'publicUnauthorizedActions': 5, 'realHttpsEnrollment': True,
               'monitorFromHome': True, 'monitorDescription': description,
               'historyAfterRefreshAndRestart': True, 'visibleMonitorHistoryRows': 1,
