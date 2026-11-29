@@ -4,6 +4,9 @@ on:
     branches: [work/phantom-control-20261128]
     paths: ["app/**", "build.gradle.kts", "settings.gradle.kts", ".github/workflows/phantom-control-android.yml"]
   workflow_dispatch:
+concurrency:
+  group: phantom-control-verify-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
