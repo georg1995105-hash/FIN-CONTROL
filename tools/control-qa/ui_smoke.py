@@ -191,16 +191,34 @@ try:
     tap('Создать')
     enter('Название','qa_health')
     tap('Состояние сервисов')
+    with server.lock:
+        server.fail_save_ack_once=True
     tap('Сохранить')
-    node('qa_health')
+    node('Сохранение не подтверждено. Повторите попытку без создания дубликата.')
+    node('qa_health')  # Editor remains visible after an uncertain response.
     with server.lock:
         assert len(server.quick_actions)==1
+        assert len(server.quick_save_ids)==1
+        server.fail_catalog_after_save_once=True
+    tap('Сохранить')
+    node('Быстрое действие сохранено, но список не обновился. Нажмите «Обновить список».')
+    with server.lock:
+        assert len(server.quick_actions)==1
+        assert len(server.quick_save_ids)==2
+        assert server.quick_save_ids[0]==server.quick_save_ids[1]
+    tap('Обновить список')
+    node('qa_health')
+    with server.lock:
+        server.fail_history_after_run_once=True
     tap('Выполнить')
     node('Результат проверки')
+    node('Ответ по запуску получен, но историю обновить не удалось. Нажмите «Обновить список».')
     node('Наблюдение актуально. Сервисов: 1; ошибок: 1; нестабильных: 0. Статус: есть отказы.')
     with server.lock:
         assert len(server.quick_runs)==1
         assert next(iter(server.quick_runs.values()))['state']=='succeeded'
+    tap('Обновить список')
+    node('Последние запуски')
     screenshot('14-quick-actions')
     tap('Главная')
     node('Тест платежей');node('Ошибка');node('Автопилот: Выключен')

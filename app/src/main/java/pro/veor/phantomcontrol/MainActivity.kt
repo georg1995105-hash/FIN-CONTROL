@@ -307,6 +307,13 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             }
         }
     }
+    // After an acknowledged mutation, a failed refresh must not turn a
+    // confirmed server operation into an ambiguous request that users retry.
+    private suspend fun refreshQuickCatalogAfterMutation(warning:String) {
+        try { quickCatalog=repository.quickCatalog() }
+        catch(e:CancellationException) { throw e }
+        catch(_:Exception) { error=warning }
+    }
     fun saveQuickAction(title:String,steps:List<String>) {
         if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
         val attempt=try {
@@ -319,14 +326,16 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             repository.quickSave(attempt.id,attempt.title,attempt.steps)
             pendingQuickSave=null
             quickSavesConfirmed++
-            quickCatalog=repository.quickCatalog()
+            refreshQuickCatalogAfterMutation(
+                "Быстрое действие сохранено, но список не обновился. Нажмите «Обновить список».")
         }
     }
     fun deleteQuickAction(id:String) {
         if(busy||!connected||stale||snapshot?.features?.contains("quick_actions_v1")!=true)return
         runWork {
             repository.quickDelete(id)
-            quickCatalog=repository.quickCatalog()
+            refreshQuickCatalogAfterMutation(
+                "Удаление подтверждено сервером, но список не обновился. Нажмите «Обновить список».")
         }
     }
     fun runQuickAction(actionId:String) {
@@ -336,7 +345,11 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         runWork {
             quickResult=repository.quickRun(id,actionId)
             unresolvedQuickRun=null
-            quickHistory=repository.quickHistory()
+            try { quickHistory=repository.quickHistory() }
+            catch(e:CancellationException) { throw e }
+            catch(_:Exception) {
+                error="Ответ по запуску получен, но историю обновить не удалось. Нажмите «Обновить список»."
+            }
         }
     }
     fun checkForUpdate() {

@@ -51,6 +51,10 @@ class Fixture(ThreadingHTTPServer):
         self.decisions={}
         self.quick_actions={}
         self.quick_runs={}
+        self.quick_save_ids=[]
+        self.fail_save_ack_once=False
+        self.fail_catalog_after_save_once=False
+        self.fail_history_after_run_once=False
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version=ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert,key)
@@ -83,6 +87,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
             if self.path=='/v1/actions':
+                if self.server.fail_catalog_after_save_once:
+                    self.server.fail_catalog_after_save_once=False
+                    return self.respond(503,{'error':'Synthetic catalog refresh failure'})
                 return self.respond(200, {
                     'instance_id':self.server.instance_id,
                     'steps':[{'id':'health','title':'Состояние сервисов'},
@@ -117,6 +124,9 @@ class Handler(BaseHTTPRequestHandler):
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 if operation=='history':
                     if set(b)!={'instance_id'}:return self.respond(400,{})
+                    if self.server.fail_history_after_run_once:
+                        self.server.fail_history_after_run_once=False
+                        return self.respond(503,{'error':'Synthetic history refresh failure'})
                     return self.respond(200,{
                         'instance_id':self.server.instance_id,
                         'runs':[{'id':k,'action_id':v['action_id'],'state':v['state']}
@@ -138,6 +148,10 @@ class Handler(BaseHTTPRequestHandler):
                     if prior is None:
                         if len(self.server.quick_actions)>=12:return self.respond(400,{})
                         self.server.quick_actions[ident]=data
+                    self.server.quick_save_ids.append(ident)
+                    if self.server.fail_save_ack_once:
+                        self.server.fail_save_ack_once=False
+                        return self.respond(503,{'error':'Synthetic lost save acknowledgement'})
                     return self.respond(200,{'id':ident,'saved':True})
                 if operation=='delete':
                     if set(b)!={'instance_id','id'}:return self.respond(400,{})
