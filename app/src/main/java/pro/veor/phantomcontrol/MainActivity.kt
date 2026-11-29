@@ -792,6 +792,66 @@ private fun observationTime(value: String): String =
     }
 }
 
+@Composable private fun OfficialChatHandoff(s: ControlState) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var includeContext by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    val parent = s.chatParent
+    val enabled = !s.busy && !s.storageDamaged && !s.cacheLocked && s.pendingChat == null
+    TextButton(onClick = { includeContext = false; notice = ""; open = true }, enabled = enabled) {
+        Text("Открыть обычный ChatGPT")
+    }
+    if (open && enabled) {
+        val text = chatHandoffText(s.chatDraft, parent?.title, parent?.result, includeContext)
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Передача в ChatGPT") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Официальный чат откроется отдельно. Вставьте сообщение и отправьте его сами. Ответ не синхронизируется автоматически.")
+                    if (parent != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = includeContext, onCheckedChange = { includeContext = it; notice = "" })
+                            Text("Включить предыдущий вопрос и ответ")
+                        }
+                    }
+                    if (text.isNotBlank()) {
+                        Text("Предпросмотр", style = MaterialTheme.typography.titleSmall)
+                        androidx.compose.foundation.text.selection.SelectionContainer { Text(text) }
+                        TextButton(onClick = {
+                            try {
+                                val clip = android.content.ClipData.newPlainText("ChatGPT", text)
+                                clip.description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                }
+                                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+                                notice = "Скопировано. Черновик сохранён в приложении."
+                            } catch (_: Exception) { notice = "Не удалось скопировать сообщение." }
+                        }) { Text("Скопировать сообщение") }
+                    }
+                    if (notice.isNotEmpty()) Text(notice, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://chatgpt.com/")))
+                        open = false
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        notice = "Нет приложения для открытия официального сайта."
+                    } catch (_: SecurityException) {
+                        notice = "Не удалось открыть официальный сайт."
+                    }
+                }) { Text("Открыть ChatGPT") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Закрыть") } }
+        )
+    }
+}
+
 @Composable private fun Body(
     modifier:Modifier,s:ControlState,page:Int,theme:String,
     onTheme:(String)->Unit,navigate:(Int)->Unit
@@ -955,6 +1015,7 @@ private fun observationTime(value: String): String =
                                         if(isChat)"Отправить" else "Запустить")
                                 }
                             }
+                            if(isChat) OfficialChatHandoff(s)
                             if(isChat&&snap?.capabilities?.any{it.kind=="diagnose"&&"local-readonly" in it.models}==true) {
                                 TextButton(onClick={
                                     s.chooseExecutor("diagnose","local-readonly")

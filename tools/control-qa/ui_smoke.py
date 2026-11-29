@@ -390,6 +390,12 @@ try:
     node_scrolling('Выбрать модель',reverse=True,enabled=True)
     tap('Выбрать модель');tap('codex:fixture-01');tap('codex:fixture-01/ultra')
     enter('Сообщение','qa_chat_one');node('Черновик сохранён')
+    # Opening and dismissing the handoff must not submit or clear a chat draft.
+    node_scrolling('Открыть обычный ChatGPT',enabled=True);tap('Открыть обычный ChatGPT')
+    node('Передача в ChatGPT');node('qa_chat_one');node('Скопировать сообщение',enabled=True)
+    tap('Закрыть')
+    node_scrolling('qa_chat_one',reverse=True)
+    with server.lock:assert not any(t['title']=='qa_chat_one' for t in server.tasks.values())
     adb('shell','am','force-stop',PKG);start()
     tap('Чат');node('qa_chat_one');node('Черновик сохранён');node('codex:fixture-01/ultra')
     with server.lock:assert not any(t['title']=='qa_chat_one' for t in server.tasks.values())
@@ -519,7 +525,15 @@ try:
         try:node('Вся история',5,enabled=True);break
         except AssertionError:swipe_up()
     tap('Вся история');node('Серверная история');node('Записей на странице: 40',45)
-    tap('Далее');node('history_37',45);node('Записей на странице: 8')
+    # Five terminal chat requests precede the 45 historical records (including
+    # the cancelled quota wait and the independent-provider response).
+    with server.lock:
+        chats=[t for t in server.tasks.values() if t['kind']=='chat']
+        assert len(chats)==50
+        assert {t['title'] for t in chats if not t['title'].startswith('history_')}=={
+            'qa_quota_wait','qa_chat_one','qa_follow_up','qa_alternate','qa_unrelated'}
+        assert all(t['state'] in ('succeeded','cancelled') for t in chats)
+    tap('Далее');node('history_37',45);node('Записей на странице: 10')
     screenshot('09-server-history')
     tap('Закрыть')
     with server.lock:server.online=False
