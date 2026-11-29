@@ -73,7 +73,15 @@ def section(label):
              'Проекты':'Проекты',
              'Быстрые действия':'Быстрые действия'}[label])
     else:
-        tap(label)
+        tap('Инфраструктура' if label=='Автопилот' else label)
+
+def node_scrolling(text, max_swipes=5):
+    for attempt in range(max_swipes+1):
+        try:return node(text,limit=5)
+        except AssertionError:
+            if attempt==max_swipes:raise
+            swipe_up()
+    raise AssertionError('Cannot reach element: '+text)
 
 def tap_task_events():
     # The single diagnostic card can move below the viewport when the offline
@@ -187,6 +195,7 @@ try:
     enter('Одноразовый код',server.issue())
     tap('Подключить')
     node('Сеанс активен. Срок действия до 12 часов.')
+    tap('Главная')
     node('Квоты ChatGPT');node('Обычное использование приостановлено');node('5 часов · использовано 54%')
     screenshot('12-usage')
     section('Проекты');tap('Тестовый проект');node('История решений');node('Записей пока нет.')
@@ -232,12 +241,12 @@ try:
     node('Последние запуски')
     screenshot('14-quick-actions')
     tap('Главная')
-    node('Тест платежей');node('Ошибка');node('Автопилот: Выключен')
+    node_scrolling('Тест платежей');node('Ошибка')
     screenshot('01-home-failure')
     section('Автопилот')
-    node('Автоматический ремонт: Выключен')
+    node('Автопилот: Выключен')
     node('Есть подтверждённые отказы')
-    node('Установить причину отказа')
+    node('Нужно установить причину отказа')
     screenshot('07-assessment')
     tap('Задачи')
     node('Штатная диагностика')
@@ -344,7 +353,7 @@ try:
     enter('Поручение','qa_offline');tap('Сохранить поручение');node('Ожидает связи')
     with server.lock:assert not any(t['title']=='qa_offline' for t in server.tasks.values())
     adb('shell','am','force-stop',PKG);start()
-    node('Тест платежей');node('Данные устарели')
+    node('Нет актуальных данных сервера')
     tap('Задачи');node('qa_offline');node('Ожидает связи')
     tap('Главная')
     with server.lock:server.online=True;server.drop_once=True
@@ -364,7 +373,8 @@ try:
     else:raise AssertionError('Recovered task missing from visible history')
     # The local pending record alone does not establish a successful round trip.
     recovered=wait_task('qa_offline')
-    node(recovered['id'])
+    # Task identity remains on the server; the compact UI intentionally hides raw UUIDs.
+    assert recovered['id'] in server.tasks
     node('Диагностика выполнена без изменений',45)
     with server.lock:assert sum(t['title']=='qa_offline' for t in server.tasks.values())==1
     screenshot('06-offline-recovery')

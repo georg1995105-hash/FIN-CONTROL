@@ -19,8 +19,8 @@ def adb(*args, timeout=20):
     return subprocess.check_output(['adb', *args], stderr=subprocess.STDOUT, timeout=timeout)
 
 
-def wait_for(accept):
-    expires = time.monotonic() + 45
+def wait_for(accept, timeout=45):
+    expires = time.monotonic() + timeout
     while time.monotonic() < expires:
         try:
             adb('shell', 'uiautomator', 'dump', '/sdcard/control-signed.xml')
@@ -76,6 +76,25 @@ def selected_graphite(root):
     return None
 
 
+def swipe_up():
+    size = adb('shell', 'wm', 'size').decode()
+    match = re.findall(r'(\\d+)x(\\d+)', size)
+    if not match:
+        raise RuntimeError('Cannot determine Android display dimensions')
+    width,height=map(int,match[-1])
+    x=width//2
+    adb('shell','input','swipe',str(x),str(int(height*.76)),str(x),str(int(height*.3)),'350')
+
+
+def wait_for_selected_graphite():
+    for attempt in range(5):
+        try:
+            return wait_for(selected_graphite, timeout=6)
+        except RuntimeError:
+            if attempt==4:raise
+            swipe_up()
+    raise RuntimeError('Theme setting is not reachable')
+
 def main(candidate):
     endpoint = os.environ['PC_ACCEPTANCE_ENDPOINT']
     url = urllib.parse.urlsplit(endpoint)
@@ -91,12 +110,12 @@ def main(candidate):
         adb('install', '-r', str(prior_apk), timeout=120)
         start()
         tap('Графит')
-        wait_for(selected_graphite)
+        wait_for_selected_graphite()
         adb('shell', 'am', 'force-stop', 'pro.veor.phantomcontrol')
     adb('install', '-r', str(apk), timeout=120)
     start()
     if upgrade:
-        wait_for(selected_graphite)
+        wait_for_selected_graphite()
         print('SIGNED_UPGRADE_OVER_PREVIOUS_PRESERVED_SETTINGS')
     enter('HTTPS-адрес', endpoint, visible=True)
     enter('Одноразовый код', 'A' * 43, visible=False)
