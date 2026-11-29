@@ -6,7 +6,8 @@ import org.json.JSONObject
 
 internal data class DevelopmentProject(val id: String, val base: String?, val paths: List<String>)
 internal data class DevelopmentCatalog(val projects: List<DevelopmentProject>)
-internal data class DevelopmentJob(val id: String, val state: String, val commit: String?)
+internal data class DevelopmentJob(val id: String, val state: String, val commit: String?,
+    val publicationState: String? = null, val pullRequestUrl: String? = null)
 internal data class DevelopmentRequest(val id: String, val project: String, val base: String,
     val profile: String, val prompt: String, val paths: List<String>)
 internal data class DevelopmentReceipt(val id: String, val state: String, val commit: String?)
@@ -44,7 +45,13 @@ internal fun JSONObject.readDevelopmentJobs(instance: String): List<DevelopmentJ
         val commit = if (obj.isNull("commit")) null else obj.getString("commit")
         require(UUID.fromString(id).toString() == id && state in devAllowedStates &&
             (commit == null || devSha.matches(commit)))
-        DevelopmentJob(id, state, commit)
+        val publication = obj.optJSONObject("publication")
+        val publicationState = publication?.getString("state")
+        require(publicationState == null || publicationState in setOf("draft_pr","needs_review"))
+        val url = publication?.optString("url")?.takeIf { it.isNotBlank() }
+        require(url == null || (publicationState == "draft_pr" &&
+            Regex("https://github[.]com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]*").matches(url)))
+        DevelopmentJob(id, state, commit, publicationState, url)
     }.also { require(it.distinctBy(DevelopmentJob::id).size == it.size) }
 }
 

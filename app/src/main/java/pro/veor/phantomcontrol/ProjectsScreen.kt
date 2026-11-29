@@ -162,6 +162,7 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
     LaunchedEffect(profiles) {
         if (profile !in profiles) profile=profiles.firstOrNull().orEmpty()
     }
+    val browser=LocalUriHandler.current
     ControlCard("Самостоятельная разработка", "Поручение выполняется сервером независимо от открытого приложения") {
         if (registered?.base == null) {
             Text("Для этого проекта исполнитель пока не зарегистрирован.")
@@ -222,8 +223,17 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                    Text(developmentLabel(job.state), style=MaterialTheme.typography.titleSmall)
+                    Text(when(job.publicationState) {
+                        "draft_pr" -> "Черновой PR создан — ожидает проверки GitHub Actions"
+                        "needs_review" -> "Публикация требует проверки — автоматическое слияние запрещено"
+                        else -> developmentLabel(job.state)
+                    }, style=MaterialTheme.typography.titleSmall)
                     job.commit?.let { Text("Git: " + it.take(12), style=MaterialTheme.typography.bodySmall) }
+                    job.pullRequestUrl?.let { url ->
+                        TextButton(onClick = { browser.openUri(url) }, enabled = canRequest) {
+                            Text("Открыть черновой PR")
+                        }
+                    }
                     Text(job.id.take(8), color=MaterialTheme.colorScheme.onSurfaceVariant,
                         style=MaterialTheme.typography.labelSmall)
                 }
