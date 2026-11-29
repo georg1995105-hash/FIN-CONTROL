@@ -519,8 +519,41 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 }
                 if(!s.connected&&(s.hasLocalData||s.storageDamaged))TextButton(onClick={confirmClear=true},enabled=!s.busy){Text("Удалить локальные данные")}
                 if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Удалить локальные данные?")},text={Text("Сохранённые на телефоне данные и неотправленные поручения будут удалены. Серверные задачи не отменяются.")},confirmButton={TextButton(onClick={confirmClear=false;if(s.connected)s.disconnect()else s.clearLocal()}){Text("Удалить")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Отмена")}})
+                if (snap?.features?.contains("codex_usage_v1") == true) CodexQuotaCard(snap.codexUsage, s.stale)
                 Text("Тема оформления",style=MaterialTheme.typography.titleLarge)
                 listOf("auto" to "Авто","graphite" to "Графит","navy" to "Тёмно-синяя","light" to "Светлая").forEach{(key,label)->FilterChip(theme==key,{onTheme(key)},{Text(label)})}
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun CodexQuotaCard(usage: CodexUsage?, offline: Boolean) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Квоты ChatGPT", style = MaterialTheme.typography.titleMedium)
+            if (usage == null) {
+                Text("Сведения о квоте недоступны.")
+            } else {
+                val fresh = !offline && usage.isFresh(System.currentTimeMillis() / 1000)
+                Text(when {
+                    !fresh -> "Сохранённое наблюдение"
+                    usage.ordinaryUsageAllowed == true -> "Обычное использование доступно"
+                    usage.ordinaryUsageAllowed == false -> "Обычное использование приостановлено"
+                    else -> "Доступность использования неизвестна"
+                })
+                usage.windows.forEach { (name, window) ->
+                    val label = when (window.durationMinutes) {
+                        300L -> "5 часов"
+                        10080L -> "7 дней"
+                        null -> if (name == "primary") "Первое окно" else "Второе окно"
+                        else -> "${window.durationMinutes} мин"
+                    }
+                    Text("$label · использовано ${window.usedPercent}%")
+                    window.resetsAt?.let { Text("Сброс: " + formatQuotaTime(it), style = MaterialTheme.typography.bodySmall) }
+                }
+                Text("Проверено " + formatQuotaTime(usage.observedAt), style = MaterialTheme.typography.bodySmall)
             }
         }
     }

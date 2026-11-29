@@ -102,10 +102,11 @@ private fun Snapshot.json()=JSONObject().put("services",array(services.map{JSONO
     .put("tasks",array(tasks.map{JSONObject().put("id",it.id).put("kind",it.kind).put("state",it.state).put("title",it.title).put("result",it.result).put("parent",it.parentId?:JSONObject.NULL).put("model",it.model?:JSONObject.NULL)}))
     .put("at",observedAt).put("autopilot",autopilot).put("features",JSONArray(features.toList())).put("instance",instanceId?:JSONObject.NULL)
     .put("assessment",assessment?.toJson()?:JSONObject.NULL)
+    .put("codexUsage",codexUsage?.toJson()?:JSONObject.NULL)
 private fun JSONObject.snapshot()=Snapshot(getJSONArray("services").objects().map{ServiceStatus(it.getString("name"),it.getString("state"),it.getString("detail"))},
     getJSONArray("capabilities").objects().map{Capability(it.getString("kind"),it.getJSONArray("models").strings())},
     getJSONArray("tasks").objects().map{Task(it.getString("id"),it.getString("kind"),it.getString("state"),it.getString("title"),it.getString("result"),it.optional("parent"),it.optional("model"))},
-    getString("at"),getString("autopilot"),getJSONArray("features").strings().toSet(),optional("instance"),optJSONObject("assessment")?.readAssessment()).also{it.assessment?.validate(it.services)}
+    getString("at"),getString("autopilot"),getJSONArray("features").strings().toSet(),optional("instance"),optJSONObject("assessment")?.readAssessment(),optionalCodexUsage()).also{it.assessment?.validate(it.services)}
 private fun PendingRequest.json()=JSONObject().put("id",id).put("kind",kind).put("model",model).put("title",title).put("parent",parentId?:JSONObject.NULL)
     .put("attempted",attempted).put("ack",acknowledged).put("blocked",blocked)
 private fun JSONObject.pending()=PendingRequest(getString("id"),getString("kind"),getString("model"),getString("title"),optional("parent"),
