@@ -136,6 +136,21 @@ class OtaHandler(Handler):
             self.end_headers()
             self.wfile.write(payload)
 
+def system_installer_button(root):
+    # Package Installer presents upper-case labels on Android 15 (e.g. UPDATE).
+    # Never click arbitrary application content matching an install-like word.
+    matches = [
+        node for node in root.iter('node')
+        if node.get('package') in ('com.android.packageinstaller',
+                                   'com.google.android.packageinstaller')
+        and node.get('clickable') == 'true'
+        and (node.get('text') or '').strip().casefold()
+            in ('update','install','обновить','установить')
+    ]
+    if len(matches) > 1:
+        raise AssertionError('Ambiguous Android package installer confirmation')
+    return matches[0] if matches else None
+
 def installed_version(code,limit=65):
     deadline=time.monotonic()+limit
     while time.monotonic()<deadline:
@@ -192,10 +207,7 @@ def main(cert,key,older,current,manifest):
         adb('shell','input','keyevent','4')
         # Callback resumes installation with the locally verified APK,
         # without requiring a network/session round-trip.
-        button=wait_for(lambda root: next(
-            (find_node(root,t,actionable=True) for t in
-             ('Update','Install','Обновить','Установить')
-             if find_node(root,t,actionable=True) is not None),None),limit=60)
+        button=wait_for(system_installer_button,limit=60)
         x1,y1,x2,y2=map(int,re.findall(r'\d+',button.get('bounds')))
         screenshot('03-system-installer')
         adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
