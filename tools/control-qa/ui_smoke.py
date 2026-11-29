@@ -186,6 +186,22 @@ try:
     with server.lock:
         assert len(server.decisions)==1
     screenshot('13-project-memory')
+    section('Быстрые действия')
+    node('Создать',enabled=True)
+    tap('Создать')
+    enter('Название','qa_health')
+    tap('Состояние сервисов')
+    tap('Сохранить')
+    node('qa_health')
+    with server.lock:
+        assert len(server.quick_actions)==1
+    tap('Выполнить')
+    node('Результат проверки')
+    node('Наблюдение актуально. Сервисов: 1; ошибок: 1; нестабильных: 0. Статус: есть отказы.')
+    with server.lock:
+        assert len(server.quick_runs)==1
+        assert next(iter(server.quick_runs.values()))['state']=='succeeded'
+    screenshot('14-quick-actions')
     tap('Главная')
     node('Тест платежей');node('Ошибка');node('Автопилот: Выключен')
     screenshot('01-home-failure')
@@ -354,7 +370,7 @@ try:
     screenshot('03-revoked')
     adb('shell','am','force-stop',PKG);start()
     node('Подключите персональный сервер управления.')
-    (OUT/'result.txt').write_text('PASS: actual Android UI; invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
+    (OUT/'result.txt').write_text('PASS: actual Android UI; phone/tablet navigation, authenticated quick actions, invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
     print((OUT/'result.txt').read_text())
 except Exception:
     screenshot('failure')
