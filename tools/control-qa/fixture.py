@@ -1,6 +1,7 @@
 """Synthetic v1 contract fixture only; no real services or credentials."""
 import datetime as dt
 import hmac
+import hashlib
 import json
 import secrets
 import ssl
@@ -49,12 +50,30 @@ def terminal_history(tasks,kind,before):
     page=rows[:40]
     return {'tasks':[task_record(t) for t in page],'has_more':len(rows)>40,'next_before':page[-1]['id'] if len(rows)>40 else None}
 
+def work_projection(server):
+    rows=[]
+    for task in recent_tasks(server.tasks):
+        rows.append({'request_id':task['id'],'journal_instance':server.instance_id,
+            'kind':task['kind'],'origin':'owner','title':task['title'],
+            'state':task['state'],'phase':task['state'],'profile':task.get('model'),
+            'updated_at':0,'evidence':[],'provider_usage':None})
+    for ident,run in server.quick_runs.items():
+        action=server.quick_actions.get(run['action_id'],{})
+        rows.append({'request_id':ident,'journal_instance':server.instance_id,
+            'kind':'quick_action','origin':'owner','title':action.get('title','Удалённое действие'),
+            'state':run['state'],'phase':run['state'],'profile':None,'updated_at':None,
+            'evidence':[],'provider_usage':None})
+    revision=hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
+    return {'schema_version':1,'journal_instance':server.instance_id,'revision':revision,
+            'restore_pending':False,'tasks':rows[:64],'has_more':len(rows)>64}
+
+
 class Fixture(ThreadingHTTPServer):
     daemon_threads=True
     def __init__(self,cert,key,*,prefix=''):
         super().__init__(('127.0.0.1',38443),Handler)
         self.prefix=prefix
-        self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
+        self.work_enabled=False;self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
         self.codex_allowed=False
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
@@ -114,7 +133,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/v1/projects':
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]})
+                status={'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]}
+                if self.server.work_enabled:
+                    status['features'].append('task_envelope_v1')
+                    status['work']=work_projection(self.server)
+                return self.respond(200,status)
             if self.path=='/v1/tasks':
                 advance_tasks(self.server.tasks,time.monotonic(),self.server.codex_allowed)
                 return self.respond(200,{'tasks':recent_tasks(self.server.tasks),'instance_id':self.server.instance_id})

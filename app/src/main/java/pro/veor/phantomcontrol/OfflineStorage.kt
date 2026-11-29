@@ -27,11 +27,19 @@ internal data class PendingRequest(
 }
 
 /** Text and conversation identity live in the same encrypted record as the outbox. */
+internal data class DevelopmentDraft(val text:String="",val profile:String?=null,val paths:List<String> = emptyList()) {
+    init {
+        require(text.length<=4000 && (profile==null || profile.length in 1..200) && paths.size<=30 &&
+            paths.distinct().size==paths.size && paths.all{it.length in 1..280 && !it.startsWith('/') && ".." !in it})
+    }
+}
 internal data class DraftTexts(val task:String="",val chat:String="",val taskKind:String?=null,
-    val taskModel:String?=null,val chatModel:String?=null) {
+    val taskModel:String?=null,val chatModel:String?=null,
+    val development:Map<String,DevelopmentDraft> = emptyMap(),val codexHandoff:String="") {
     init {
         require(task.length<=4000&&chat.length<=4000)
         require(listOfNotNull(taskKind,taskModel,chatModel).all{it.length in 1..200})
+        require(development.size<=12 && development.keys.all{Regex("[a-z][a-z0-9-]{0,39}").matches(it)} && codexHandoff.length<=4000)
     }
     fun withChoice(kind:String,model:String)=if(kind=="chat")copy(chatModel=model) else copy(taskKind=kind,taskModel=model)
     /** A removed configured model remains selected but unavailable, never silently replaced. */
@@ -105,10 +113,11 @@ private fun Snapshot.json()=JSONObject().put("services",array(services.map{JSONO
     .put("at",observedAt).put("autopilot",autopilot).put("features",JSONArray(features.toList())).put("instance",instanceId?:JSONObject.NULL)
     .put("assessment",assessment?.toJson()?:JSONObject.NULL)
     .put("codexUsage",codexUsage?.toJson()?:JSONObject.NULL)
+    .put("work",work?.toJson()?:JSONObject.NULL)
 private fun JSONObject.snapshot()=Snapshot(getJSONArray("services").objects().map{ServiceStatus(it.getString("name"),it.getString("state"),it.getString("detail"))},
     getJSONArray("capabilities").objects().map{Capability(it.getString("kind"),it.getJSONArray("models").strings())},
     getJSONArray("tasks").objects().map{Task(it.getString("id"),it.getString("kind"),it.getString("state"),it.getString("title"),it.getString("result"),it.optional("parent"),it.optional("model"))},
-    getString("at"),getString("autopilot"),getJSONArray("features").strings().toSet(),optional("instance"),optJSONObject("assessment")?.readAssessment(),optionalCodexUsage()).also{it.assessment?.validate(it.services)}
+    getString("at"),getString("autopilot"),getJSONArray("features").strings().toSet(),optional("instance"),optJSONObject("assessment")?.readAssessment(),optionalCodexUsage(),optJSONObject("work")?.readWorkSnapshot(getString("instance"))).also{it.assessment?.validate(it.services)}
 private fun PendingRequest.json()=JSONObject().put("id",id).put("kind",kind).put("model",model).put("title",title).put("parent",parentId?:JSONObject.NULL)
     .put("attempted",attempted).put("ack",acknowledged).put("blocked",blocked)
 private fun JSONObject.pending()=PendingRequest(getString("id"),getString("kind"),getString("model"),getString("title"),optional("parent"),
@@ -119,7 +128,18 @@ private fun JSONObject.pending()=PendingRequest(getString("id"),getString("kind"
 private fun ComposerState.json()=JSONObject().put("task",texts.task).put("chat",texts.chat)
     .put("taskKind",texts.taskKind?:JSONObject.NULL).put("taskModel",texts.taskModel?:JSONObject.NULL).put("chatModel",texts.chatModel?:JSONObject.NULL)
     .put("parent",parentId?:JSONObject.NULL).put("pending",pendingId?:JSONObject.NULL)
-private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat"),optional("taskKind"),optional("taskModel"),optional("chatModel")),optional("parent"),optional("pending")).also{
+    .put("codexHandoff",texts.codexHandoff).put("development",JSONObject().apply {
+        texts.development.forEach{(id,draft)->put(id,JSONObject().put("text",draft.text)
+            .put("profile",draft.profile?:JSONObject.NULL).put("paths",JSONArray(draft.paths)))}
+    })
+private fun JSONObject.developmentDrafts():Map<String,DevelopmentDraft> {
+    val data=optJSONObject("development")?:return emptyMap()
+    require(data.length()<=12)
+    return data.keys().asSequence().associateWith{id->data.getJSONObject(id).let {
+        DevelopmentDraft(it.getString("text"),it.optional("profile"),it.getJSONArray("paths").strings())
+    }}
+}
+private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat"),optional("taskKind"),optional("taskModel"),optional("chatModel"),developmentDrafts(),optString("codexHandoff")),optional("parent"),optional("pending")).also{
     for(id in listOfNotNull(it.parentId,it.pendingId))require(UUID.fromString(id).toString()==id)
 }
 private fun Task.historyJson()=JSONObject().put("id",id).put("kind",kind).put("state",state).put("title",title).put("result",result)

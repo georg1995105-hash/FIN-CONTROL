@@ -20,3 +20,13 @@ def focused_editor(root,value=None):
                 and node.get('enabled')=='true' and (value is None or node.get('text')==value)):
             return node
     return None
+
+
+def selected_destination(root,text):
+    """Selection belongs to a Compose ancestor, not its Text label."""
+    parents={child:parent for parent in root.iter() for child in parent}
+    node=find_node(root,text)
+    while node is not None:
+        if node.get('selected')=='true':return True
+        node=parents.get(node)
+    return False

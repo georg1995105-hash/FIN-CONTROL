@@ -11,7 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from fixture import Fixture
 from device_rotation import verify_both_orientations
-from ui_nodes import find_node, focused_editor
+from ui_nodes import find_node, focused_editor, selected_destination
 from screen_pixels import tablet_light_colors
 
 PKG='pro.veor.phantomcontrol'
@@ -245,7 +245,7 @@ try:
     node_scrolling('Авто',reverse=True,enabled=True)
     select_theme('Авто')
     verify_chat_keyboard()
-    tap('Главная')
+    section('Лимиты и использование')
     node('Квоты ChatGPT');node('Обычное использование приостановлено');node('5 часов · использовано 54%')
     screenshot('12-usage')
     section('Проекты');tap('Тестовый проект');node('История решений');node('Записей пока нет.')
@@ -297,13 +297,13 @@ try:
         server.fail_history_after_run_once=True
     tap('qa_health')
     node_scrolling('Результат проверки')
-    node('PHANTOM CONTROL')  # Running an action must keep Home selected.
-    node('Ответ по запуску получен, но историю обновить не удалось. Нажмите «Обновить список».')
-    node('Наблюдение актуально. Сервисов: 1; ошибок: 1; нестабильных: 0. Статус: есть отказы.')
+    assert selected_destination(dump(),'Главная'), 'Quick action navigated away from Home'
+    node_scrolling('Ответ по запуску получен, но историю обновить не удалось. Нажмите «Обновить список».',reverse=True)
+    node_scrolling('Наблюдение актуально. Сервисов: 1; ошибок: 1; нестабильных: 0. Статус: есть отказы.')
     with server.lock:
         assert len(server.quick_runs)==1
         assert next(iter(server.quick_runs.values()))['state']=='succeeded'
-    tap('Обновить список')
+    node_scrolling('Обновить список',enabled=True);tap('Обновить список')
     node_scrolling('Последние запуски')
     screenshot('14-quick-actions')
     with server.lock:
@@ -376,9 +376,17 @@ try:
     tap('Задачи');node('Нет актуальных данных сервера');node_scrolling('qa_readonly')
     tap_task_events();node('Сохранённые этапы — нет связи с сервером.');node('Вызов исполнителя начат')
     screenshot('11-offline-events');tap('Закрыть')
+    with server.lock:server.work_enabled=True
+
     with server.lock:server.online=True
     node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     node_scrolling('qa_readonly')
+    tap('Главная')
+    node_scrolling('Результат и доказательства',enabled=True)
+    assert selected_destination(dump(),'Главная')
+    tap('Результат и доказательства')
+    node_scrolling('Источник: поручение владельца')
+    screenshot('21-unified-work-evidence')
     # A quota-denied Codex task must stay queued; no synthetic inference is dispatched.
     tap('Чат');node('Без предыдущего контекста')
     node_scrolling('Квота Codex приостановлена')

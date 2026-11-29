@@ -148,21 +148,22 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
     val profiles = state.snapshot?.capabilities.orEmpty()
         .filter { it.kind == "chat" }.flatMap { it.models }
         .filter { it.startsWith("codex:") }.distinct()
-    var request by rememberSaveable(project.id) { mutableStateOf(state.draft) }
+    val saved=state.composerInput.development[project.id] ?: DevelopmentDraft()
+    var request by rememberSaveable(project.id) { mutableStateOf(saved.text) }
     val limits=state.developmentCatalog?.limits ?: DevelopmentLimits()
-    LaunchedEffect(state.draft) { if(request!=state.draft) request=state.draft }
+    LaunchedEffect(saved.text) { if(request!=saved.text) request=saved.text }
     var selectedPaths by rememberSaveable(project.id) {
-        mutableStateOf<List<String>>(emptyList())
+        mutableStateOf<List<String>>(saved.paths)
     }
     var advanced by rememberSaveable(project.id) { mutableStateOf(false) }
-    var profile by rememberSaveable(project.id) { mutableStateOf("") }
+    var profile by rememberSaveable(project.id) { mutableStateOf(saved.profile.orEmpty()) }
     var profileMenu by rememberSaveable(project.id) { mutableStateOf(false) }
     LaunchedEffect(registered?.base) {
         val available=registered?.paths.orEmpty()
         selectedPaths=selectedPaths.filter { it in available }.ifEmpty { available.take(2) }
     }
     LaunchedEffect(profiles) {
-        if (profile !in profiles) profile=profiles.firstOrNull().orEmpty()
+        if (profile.isBlank()) profile=profiles.firstOrNull().orEmpty()
     }
     val browser=LocalUriHandler.current
     ControlCard("Самостоятельная разработка", "Поручение выполняется сервером независимо от открытого приложения") {
@@ -173,7 +174,7 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
         } else if (registered.base == null) {
             Text("Исполнитель зарегистрирован, но актуальная база проекта недоступна.")
         } else {
-            OutlinedTextField(request, { if (it.length <= limits.requestChars) { request = it; state.editDraft(false,it,"diagnose",null) } }, Modifier.fillMaxWidth(),
+            OutlinedTextField(request, { if (it.length <= limits.requestChars) { request = it; state.editDevelopmentDraft(project.id,DevelopmentDraft(it,profile,selectedPaths)) } }, Modifier.fillMaxWidth(),
                 label = { Text("Что необходимо разработать или исправить") }, minLines = 3, maxLines = 5)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { profileMenu = true }, enabled = canRequest && profiles.isNotEmpty()) {
@@ -182,7 +183,7 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
                 DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
                     profiles.forEach { choice ->
                         DropdownMenuItem(text = { Text(choice.substringAfter("codex:")) },
-                            onClick = { profile = choice; profileMenu = false })
+                            onClick = { profile = choice; profileMenu = false; state.editDevelopmentDraft(project.id,DevelopmentDraft(request,choice,selectedPaths)) })
                     }
                 }
                 TextButton(onClick = { advanced = !advanced }, enabled = canRequest) {
@@ -197,6 +198,7 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
                         onClick = {
                             selectedPaths = if (selected) selectedPaths - path
                                 else if (selectedPaths.size < limits.sourcePaths) selectedPaths + path else selectedPaths
+                            state.editDevelopmentDraft(project.id,DevelopmentDraft(request,profile,selectedPaths))
                         }, label = { Text(path.substringAfterLast('/')) }, enabled = canRequest)
                 }
             }
@@ -211,7 +213,7 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
             }
             Button(onClick = { state.submitDevelopment(project.id, profile, request, selectedPaths) },
                 enabled = canRequest && !state.developmentNeedsReview &&
-                    !state.hasPendingDevelopment(project.id) && profile.isNotBlank() && request.isNotBlank() &&
+                    !state.hasPendingDevelopment(project.id) && profile in profiles && request.isNotBlank() &&
                     selectedPaths.isNotEmpty() && selectedPaths.size <= limits.sourcePaths) {
                 Text("Поручить разработку")
             }

@@ -76,6 +76,15 @@ class OfflinePolicyTest {
         assertEquals(120,merged.tasks.size)
         assertTrue(merged.tasks.any{it.id==pinned.id})
     }
+    @Test fun developmentDraftsRemainSeparateWhenAChatIsAdmitted(){
+        val projects=mapOf("android" to DevelopmentDraft("Fix Android","codex:fixture/high",listOf("src/a.kt")),
+            "server" to DevelopmentDraft("Fix server","codex:fixture/low",listOf("src/b.py")))
+        val texts=DraftTexts(chat=request.title,development=projects)
+        val queued=ComposerState(texts).enqueue(request,texts,true)
+        assertEquals(projects,queued.texts.development)
+        assertEquals("Fix server",queued.texts.development["server"]?.text)
+        assertTrue(runCatching{DevelopmentDraft(paths=listOf("../secrets"))}.isFailure)
+    }
     @Test fun acceptedChatRemainsTrackedAfterOutboxAcknowledgement(){
         val admitted=ComposerState(DraftTexts(chat=request.title)).enqueue(request,DraftTexts(chat=request.title),true)
         val record=LocalRecord("https://example.test",null,0,snapshot(),composer=admitted)

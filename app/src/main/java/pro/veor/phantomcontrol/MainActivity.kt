@@ -201,6 +201,23 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         composerInput=if(model!=null&&model.length in 1..200&&kind.length in 1..200)changed.withChoice(kind,model) else changed
         persistDrafts()
     }
+    fun editDevelopmentDraft(project:String,draft:DevelopmentDraft) {
+        if(busy || storageDamaged || cacheLocked || composerJournal==null || projects.none{it.id==project}) return
+        composerInput=composerInput.copy(development=composerInput.development+(project to draft))
+        persistDrafts()
+    }
+    fun handoffToDevelopment(text:String) {
+        if(busy || storageDamaged || cacheLocked || composerJournal==null || text.length !in 1..4000) return
+        composerInput=composerInput.copy(codexHandoff=text)
+        persistDrafts(true)
+    }
+    fun acceptDevelopmentHandoff(project:String) {
+        val text=composerInput.codexHandoff
+        if(busy || text.isBlank() || storageDamaged || cacheLocked || projects.none{it.id==project}) return
+        val previous=composerInput.development[project] ?: DevelopmentDraft()
+        composerInput=composerInput.copy(development=composerInput.development+(project to previous.copy(text=text)),codexHandoff="")
+        persistDrafts(true)
+    }
     fun chooseExecutor(kind:String,model:String){
         if(busy||storageDamaged||cacheLocked||composerJournal==null||kind.length !in 1..200||model.length !in 1..200)return
         if(snapshot?.capabilities?.any{it.kind==kind&&model in it.models}!=true)return
@@ -583,7 +600,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     )) { mutableStateOf(ControlNavigation()) }
     val page = navigation.page
     val navigate: (Int) -> Unit = { navigation = navigation.select(it) }
-    val pageState = rememberSaveableStateHolder()
+    val pageState = key(s.snapshot?.instanceId,s.cacheLocked) { rememberSaveableStateHolder() }
     BackHandler(navigation.canGoBack) { navigation = navigation.back() }
     val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.Email,
         Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build,Icons.Filled.Build)
@@ -716,7 +733,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
 ) {
     Card(
         modifier=modifier.fillMaxWidth(),
-        shape=RoundedCornerShape(24.dp),
+        shape=RoundedCornerShape(18.dp),
         colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow),
         border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -724,7 +741,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
             Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)
         ) {
-            if (title != null) Text(title,style=MaterialTheme.typography.titleLarge)
+            if (title != null) Text(title,style=MaterialTheme.typography.titleMedium)
             if(!subtitle.isNullOrBlank()) Text(subtitle,style=MaterialTheme.typography.bodyMedium,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
             content()
@@ -758,7 +775,9 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                             horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             StateTag(if(!s.connected)"unknown" else if(s.stale)"degraded" else "ok",
                                 if(!s.connected)"Не подключён" else if(s.stale)"Нет связи" else "Подключён")
-                            if(snap!=null) StateTag(snap.autopilot,"Автопилот: "+statusLabel(snap.autopilot))
+                            if(snap!=null) TextButton(onClick={navigate(12)}) {
+                                Text("Автопилот: "+if(s.stale) "Не подтверждён" else statusLabel(snap.autopilot))
+                            }
                         }
                         if(snap==null)Text(if(s.connected)"Ожидание данных сервера." else
                             "Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.")
@@ -794,6 +813,7 @@ private fun observationTime(value: String): String =
     }
 }
 @Composable private fun DashboardTasks(s:ControlState,snap:Snapshot?,navigate:(Int)->Unit) {
+    snap?.work?.let { work -> WorkQueueCard(s,work,true);return }
     val hasDevelopment=snap?.features?.contains("project_development_v1")==true
     val active=snap?.tasks.orEmpty().filter{
         it.state in setOf("queued","running","paused","waiting_connection","sent_waiting")
@@ -826,6 +846,7 @@ private fun observationTime(value: String): String =
     }
 }
 @Composable private fun DashboardRecent(s:ControlState,snap: Snapshot,navigate:(Int)->Unit) {
+    snap.work?.let { work -> WorkQueueCard(s,work,false);return }
     val recent = snap.tasks.filter { it.state in setOf("succeeded","failed","needs_review") }.take(3)
     val development=if(snap.features.contains("project_development_v1"))
         s.developmentJobs.filterNot{it.needsProgressPolling()}.take(3) else emptyList()
@@ -1059,37 +1080,9 @@ private fun observationTime(value: String): String =
             if(s.stale)StateTag("waiting_connection","Нет актуальных данных сервера")
             when(page) {
                 0 -> {
-                    if(tabletGrid && snap?.features?.contains("codex_usage_v1")==true) {
-                        Row(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-                            Box(Modifier.weight(1f)){DashboardConnection(s,snap,navigate)}
-                            Box(Modifier.weight(1f)){CodexQuotaCard(snap.codexUsage,s.stale)}
-                        }
-                    } else {
-                        DashboardConnection(s,snap,navigate)
-                        if(snap?.features?.contains("codex_usage_v1")==true)
-                            CodexQuotaCard(snap.codexUsage,s.stale)
-                    }
+                    DashboardConnection(s,snap,navigate)
                     if(s.connected && snap?.features?.contains("quick_actions_v1")==true)
                         HomeQuickActions(s) { navigate(7) }
-                    if(s.connected) ControlCard("Быстрый доступ") {
-                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                            Box(Modifier.weight(1f)){
-                                ActionTile("Спросить ИИ","Новый вопрос или продолжение",s.connected){navigate(2)}
-                            }
-                            Box(Modifier.weight(1f)){
-                                ActionTile("Поручить задачу","Запустить диагностику",s.connected){navigate(1)}
-                            }
-                        }
-                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                            Box(Modifier.weight(1f)){
-                                ActionTile("Сервисы","Состояние и проблемы",s.connected){navigate(4)}
-                            }
-                            Box(Modifier.weight(1f)){
-                                ActionTile("Быстрые действия","Ваши готовые проверки",
-                                    snap?.features?.contains("quick_actions_v1")==true){navigate(7)}
-                            }
-                        }
-                    }
                     if(snap!=null) {
                         ControlColumns(tabletGrid,
                             start={DashboardTasks(s,snap,navigate)},

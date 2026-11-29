@@ -1,8 +1,12 @@
 import unittest
 import xml.etree.ElementTree as ET
-from ui_nodes import find_node, focused_editor
+from ui_nodes import find_node, focused_editor, selected_destination
 
 class UiNodesTests(unittest.TestCase):
+    def test_navigation_selection_uses_ancestor_without_tapping(self):
+        root=ET.fromstring('<hierarchy><node selected="true"><node text="Главная" selected="false"/></node><node text="Меню" selected="false"/></hierarchy>')
+        self.assertTrue(selected_destination(root,'Главная'))
+        self.assertFalse(selected_destination(root,'Меню'))
     def root(self):
         return ET.fromstring("""<hierarchy>
           <node text="Чат" enabled="true" clickable="false" focusable="false"/>

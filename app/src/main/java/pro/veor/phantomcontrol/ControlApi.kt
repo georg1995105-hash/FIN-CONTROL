@@ -10,7 +10,7 @@ import org.json.JSONArray
 data class ServiceStatus(val name: String, val state: String, val detail: String)
 data class Capability(val kind: String, val models: List<String>)
 data class Task(val id: String, val kind: String, val state: String, val title: String, val result: String, val parentId: String? = null, val model:String?=null)
-data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet(), val instanceId:String? = null, val assessment:Assessment? = null, val codexUsage:CodexUsage? = null)
+data class Snapshot(val services: List<ServiceStatus>, val capabilities: List<Capability>, val tasks: List<Task>, val observedAt: String, val autopilot: String, val features: Set<String> = emptySet(), val instanceId:String? = null, val assessment:Assessment? = null, val codexUsage:CodexUsage? = null, internal val work:WorkSnapshot? = null)
 class ApiHttpException(val status:Int): Exception("Сервер отклонил запрос (HTTP $status).")
 class ControlApi private constructor(origin: String, internal val token: String?, internal val expiresAt:Long=0) {
     private val endpoint = ControlEndpoint.normalize(origin)
@@ -98,7 +98,8 @@ class ControlApi private constructor(origin: String, internal val token: String?
             a.readAssessment().validate(services)
         }else null
         return Snapshot(services, caps, recent+extra, s.optString("observed_at"), s.getString("autopilot"),features,instance,assessment,
-            if ("codex_usage_v1" in features) s.optionalCodexUsage() else null)
+            if ("codex_usage_v1" in features) s.optionalCodexUsage() else null,
+            if("task_envelope_v1" in features) s.getJSONObject("work").readWorkSnapshot(requireNotNull(instance)) else null)
     }
     fun history(kind:String,instanceId:String,before:String?):TaskHistoryPage {
         require(kind in setOf("chat","diagnose")&&java.util.UUID.fromString(instanceId).toString()==instanceId)
