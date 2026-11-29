@@ -1,0 +1,51 @@
+name: PHANTOM CONTROL in-app signed OTA lab
+on:
+  push:
+    branches: [work/phantom-control-20261128]
+    paths:
+      - "tools/control-qa/ota_signed_smoke.py"
+      - "tools/control-qa/build_lab_ota.py"
+      - ".github/workflows/phantom-control-ota-lab.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ota:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android 35 signing tools and emulator acceleration
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build two non-debuggable QA-signed candidates with temporary HTTPS trust
+        run: python3 -B tools/control-qa/build_lab_ota.py
+      - name: Verify genuine app OTA and system package installer
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 -B tools/control-qa/ota_signed_smoke.py "$RUNNER_TEMP/phantom-ota-fixture/leaf.pem" "$RUNNER_TEMP/phantom-ota-fixture/leaf.key" "$RUNNER_TEMP/phantom-ota-fixture/alpha13.apk" "$RUNNER_TEMP/phantom-ota-fixture/alpha14.apk" "$RUNNER_TEMP/phantom-ota-fixture/manifest.json"
+      - name: Upload evidence only, never APKs, keys or CA
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phantom-control-in-app-ota-evidence
+          path: ota-qa-evidence/
+          if-no-files-found: warn
+          retention-days: 7
