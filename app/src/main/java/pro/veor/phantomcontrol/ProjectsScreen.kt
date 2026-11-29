@@ -224,7 +224,14 @@ private fun DevelopmentSection(state: ControlState, project: Project, canRequest
                 shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
                     Text(when(job.publicationState) {
-                        "draft_pr" -> "Черновой PR создан — ожидает проверки GitHub Actions"
+                        "draft_pr" -> when(job.ciState) {
+                            "passed" -> "GitHub Actions: проверка точного коммита пройдена. PR ожидает ревью"
+                            "failed" -> "GitHub Actions: проверка не пройдена — выпуск запрещён"
+                            "running" -> "GitHub Actions: проверка выполняется"
+                            "waiting" -> "Черновой PR создан — ожидает GitHub Actions"
+                            "unknown" -> "GitHub Actions: результат не подтверждён"
+                            else -> "Черновой PR создан — ожидает проверки GitHub Actions"
+                        }
                         "needs_review" -> "Публикация требует проверки — автоматическое слияние запрещено"
                         else -> developmentLabel(job.state)
                     }, style=MaterialTheme.typography.titleSmall)
