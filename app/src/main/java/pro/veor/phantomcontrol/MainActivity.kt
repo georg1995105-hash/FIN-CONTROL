@@ -464,7 +464,12 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     val scroll=rememberScrollState()
     val scope=rememberCoroutineScope()
     LaunchedEffect(page){scroll.scrollTo(0)}
-    Column(modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    // On wide screens keep the reading area centered instead of stretching cards
+    // across the entire tablet. The parent still owns the navigation rail.
+    Box(modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
+        Column(Modifier.widthIn(max=860.dp).fillMaxWidth().fillMaxHeight()
+            .verticalScroll(scroll).padding(16.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(if(page==0)"PHANTOM CONTROL" else titles[page],style=MaterialTheme.typography.headlineSmall,modifier=Modifier.weight(1f))
             IconButton(onClick={s.refresh()},enabled=!s.busy&&!s.refreshing&&s.connected){Icon(Icons.Filled.Refresh,"Обновить")}
@@ -602,6 +607,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
                 Text("Тема оформления",style=MaterialTheme.typography.titleLarge)
                 listOf("auto" to "Авто","graphite" to "Графит","navy" to "Тёмно-синяя","light" to "Светлая").forEach{(key,label)->FilterChip(theme==key,{onTheme(key)},{Text(label)})}
             }
+        }
         }
     }
 }
