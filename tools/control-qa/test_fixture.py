@@ -24,6 +24,22 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(recent_tasks(rows)[0]['id'],'paused')
         self.assertEqual(rows['paused']['state'],'paused')
 
+    def test_quota_deferral_does_not_block_independent_executor(self):
+        codex=task('codex','queued',1,2)
+        codex.update(kind='chat',model='codex:fixture-01/ultra')
+        alternate=task('api','running',1,2)
+        alternate.update(kind='chat',model='gpt-fixture/high')
+        local=task('local','running',1,2)
+        rows={t['id']:t for t in (codex,alternate,local)}
+        advance_tasks(rows,3,False)
+        self.assertEqual(codex['state'],'queued')
+        self.assertNotIn('events',codex)
+        self.assertEqual(alternate['state'],'succeeded')
+        self.assertEqual(local['state'],'succeeded')
+        advance_tasks(rows,4,True)
+        self.assertEqual(codex['state'],'succeeded')
+        self.assertEqual([e['state'] for e in codex['events']],['running','dispatch_started','succeeded'])
+
     def test_terminal_history_pagination(self):
         rows={str(i):task(str(i),'succeeded',i,i) for i in range(85)}
         rows['paused']=task('paused','paused',0,1)

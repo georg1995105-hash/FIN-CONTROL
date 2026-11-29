@@ -362,8 +362,32 @@ try:
     with server.lock:server.online=True
     node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     node_scrolling('qa_readonly')
-    # Real Android client, synthetic provider only: independent threads and selected context.
+    # A quota-denied Codex task must stay queued; no synthetic inference is dispatched.
     tap('Чат');node('Без предыдущего контекста')
+    node_scrolling('Квота Codex приостановлена')
+    node_scrolling('Другой исполнитель чата не подключён.')
+    node_scrolling('Сообщение',enabled=True);enter('Сообщение','qa_quota_wait')
+    node_scrolling('Сохранить в очередь',enabled=True);tap('Сохранить в очередь')
+    assert wait_task('qa_quota_wait')['state']=='queued'
+    node_scrolling('Ожидает квоту Codex',reverse=True)
+    time.sleep(3)
+    with server.lock:
+        waiting=next(t for t in server.tasks.values() if t['title']=='qa_quota_wait')
+        assert waiting['state']=='queued' and not any(e['state']=='dispatch_started' for e in waiting['events'])
+    screenshot('19-chat-quota-wait')
+    node_scrolling('Отменить',enabled=True);tap('Отменить')
+    node_scrolling('Отменено')
+    with server.lock:
+        assert waiting['state']=='cancelled'
+    # Existing read-only diagnostics can be reached directly from chat without inference.
+    node_scrolling('Диагностика без ИИ',reverse=True,enabled=True);tap('Диагностика без ИИ')
+    node('Штатная диагностика')
+    with server.lock:server.codex_allowed=True
+    tap('Чат');node('Без предыдущего контекста')
+    node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    node_scrolling('Отправить')
+    # Real Android client, synthetic provider only: independent threads and selected context.
+    node_scrolling('Выбрать модель',reverse=True,enabled=True)
     tap('Выбрать модель');tap('codex:fixture-01');tap('codex:fixture-01/ultra')
     enter('Сообщение','qa_chat_one');node('Черновик сохранён')
     adb('shell','am','force-stop',PKG);start()
@@ -384,6 +408,24 @@ try:
         first=next(t for t in server.tasks.values() if t['title']=='qa_chat_one')
         second=next(t for t in server.tasks.values() if t['title']=='qa_follow_up')
         assert first['parent_id'] is None and second['parent_id']==first['id']
+    # The server advertises a separately configured fixture provider; explicit
+    # switching preserves the completed conversation and exact selected model.
+    with server.lock:
+        server.codex_allowed=False
+        server.chat_models.append('gpt-fixture/high')
+    node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    node_scrolling('Можно выбрать другого подключённого исполнителя.')
+    node_scrolling('Выбрать модель',reverse=True,enabled=True);tap('Выбрать модель')
+    node_scrolling('gpt-fixture',enabled=True);tap('gpt-fixture');tap('gpt-fixture/high')
+    node_scrolling('Отдельный API: возможна отдельная оплата.')
+    node_scrolling('Сообщение',enabled=True);enter('Сообщение','qa_alternate')
+    node_scrolling('Отправить',enabled=True);tap('Отправить')
+    alternate=wait_task('qa_alternate')
+    assert alternate['model']=='gpt-fixture/high' and alternate['parent_id']==second['id']
+    node_scrolling('Продолжение: qa_alternate',reverse=True)
+    screenshot('20-chat-alternate-provider')
+    with server.lock:server.codex_allowed=True
+    node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     tap('Новый диалог');node('Без предыдущего контекста')
     tap('Выбрать модель');tap('codex:fixture-01');tap('codex:fixture-01/ultra')
     enter('Сообщение','qa_unrelated');tap('Отправить')
@@ -497,7 +539,7 @@ try:
     screenshot('03-revoked')
     adb('shell','am','force-stop',PKG);start()
     node('Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.')
-    (OUT/'result.txt').write_text('PASS: actual Android UI; phone/tablet navigation, both orientations, four themes, chat keyboard, authenticated quick actions with retained history after deletion, invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
+    (OUT/'result.txt').write_text('PASS: actual Android UI; phone/tablet navigation, both orientations, four themes, chat keyboard, authenticated quick actions with retained history after deletion, invalid code, HTTPS enrollment, failed service state, task execution contract, background return, logout/re-enrollment, preserved task, selected conversation context, independent dialog, model selection, quota deferral without dispatch, explicit provider switching with context, local diagnostic shortcut, queued cancellation, remote revocation, encrypted offline queue and process restart, uncertain submission deduplicated.\n')
     print((OUT/'result.txt').read_text())
 except Exception:
     screenshot('failure')

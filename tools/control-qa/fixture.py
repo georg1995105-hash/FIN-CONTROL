@@ -17,11 +17,16 @@ def add_event(task,state):
     events=task.setdefault('events',[])
     events.append({'seq':len(events)+1,'state':state,'at':time.time()})
 
-def advance_tasks(tasks,now):
+def advance_tasks(tasks,now,codex_allowed=True):
     # Match the real journal: completed transitions persist, active tasks first,
     # then most recently updated. Do not return private fixture timing fields.
     for task in tasks.values():
+        if task['state']=='queued' and str(task.get('model','')).startswith('codex:') and not codex_allowed:
+            continue
         if task['state'] in ('queued','running') and now>=task['due']:
+            if task['state']=='queued':
+                add_event(task,'running')
+                add_event(task,'dispatch_started')
             task.update(state='succeeded',result='Тестовый ответ' if task['kind']=='chat' else 'Диагностика выполнена без изменений',updated=now)
             add_event(task,'succeeded')
 
@@ -47,6 +52,8 @@ class Fixture(ThreadingHTTPServer):
         super().__init__(('127.0.0.1',38443),Handler)
         self.prefix=prefix
         self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
+        self.codex_allowed=False
+        self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
         self.quick_actions={}
@@ -100,9 +107,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/v1/projects':
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/status':
-                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':False,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':CHAT_MODELS}]})
+                return self.respond(200,{'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]})
             if self.path=='/v1/tasks':
-                advance_tasks(self.server.tasks,time.monotonic())
+                advance_tasks(self.server.tasks,time.monotonic(),self.server.codex_allowed)
                 return self.respond(200,{'tasks':recent_tasks(self.server.tasks),'instance_id':self.server.instance_id})
             return self.respond(404,{})
     def do_POST(self):
@@ -193,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
                     entry.update(seq=len(self.server.decisions)+1,created_at=int(time.time()))
                     self.server.decisions[b['request_id']]=entry
                 return self.respond(200,{**scope,'request_id':b['request_id']})
-            advance_tasks(self.server.tasks,time.monotonic())
+            advance_tasks(self.server.tasks,time.monotonic(),self.server.codex_allowed)
             if self.path=='/v1/session/revoke':
                 self.server.token=None;return self.respond(200,{'revoked':True})
             if self.path=='/v1/tasks/lookup':
@@ -236,15 +243,16 @@ class Handler(BaseHTTPRequestHandler):
                 required={'request_id','kind','model','title'}
                 if not required<=set(b) or set(b)-required-{'parent_id','instance_id'}:return self.respond(400,{})
                 if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
-                caps={'diagnose':['local-readonly'],'chat':CHAT_MODELS}
+                caps={'diagnose':['local-readonly'],'chat':self.server.chat_models}
                 if b['model'] not in caps.get(b['kind'],[]):return self.respond(400,{})
                 parent=b.get('parent_id')
                 if parent is not None:
                     previous=self.server.tasks.get(parent)
                     if b['kind']!='chat' or not previous or previous['kind']!='chat' or previous['state']!='succeeded':
                         return self.respond(400,{})
-                ident=b['request_id'];queued=b['title']=='qa_cancel'
-                task={'id':ident,'kind':b['kind'],'model':b['model'],'parent_id':parent,'state':'queued' if queued else 'running','title':b['title'],'result':'','due':time.monotonic()+(3600 if queued else 2),'updated':time.monotonic()}
+                ident=b['request_id'];manual_wait=b['title']=='qa_cancel'
+                queued=manual_wait or (b['kind']=='chat' and b['model'].startswith('codex:') and not self.server.codex_allowed)
+                task={'id':ident,'kind':b['kind'],'model':b['model'],'parent_id':parent,'state':'queued' if queued else 'running','title':b['title'],'result':'','due':time.monotonic()+(3600 if manual_wait else 2),'updated':time.monotonic()}
                 old=self.server.tasks.get(ident)
                 if old and any(old[k]!=task[k] for k in ('kind','model','parent_id','title')):return self.respond(409,{})
                 if old is None:

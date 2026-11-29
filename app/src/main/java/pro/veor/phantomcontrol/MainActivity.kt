@@ -915,8 +915,8 @@ private fun observationTime(value: String): String =
                                 if(quotaDeferred) {
                                     val usage=snap?.codexUsage
                                     val denied=!s.stale&&usage?.isFresh(System.currentTimeMillis()/1000)==true&&
-                                        usage.ordinaryUsageAllowed==false
-                                    StateTag("unknown",if(denied)"Лимит Codex исчерпан" else "Квота Codex не подтверждена")
+                                        usage?.ordinaryUsageAllowed==false
+                                    StateTag("unknown",if(denied)"Квота Codex приостановлена" else "Квота Codex не подтверждена")
                                     Text("Сообщение останется в очереди до подтверждения доступной квоты. Смена модели Codex не снимает общее ограничение.",
                                         style=MaterialTheme.typography.bodySmall)
                                     Text(if(selected?.models.orEmpty().any{!it.startsWith("codex:")})
@@ -950,7 +950,7 @@ private fun observationTime(value: String): String =
                                     modifier=if(isChat) Modifier.align(Alignment.End)
                                         else Modifier.fillMaxWidth().heightIn(min=48.dp)) {
                                     Text(if(s.stale||!s.connected)"Сохранить поручение" else
-                                        if(quotaDeferred)"В очередь до сброса" else
+                                        if(quotaDeferred)"Сохранить в очередь" else
                                         if(isChat)"Отправить" else "Запустить")
                                 }
                             }
