@@ -42,7 +42,7 @@ async function main() {
   try {
     const chrome=['google-chrome','google-chrome-stable','chromium','chromium-browser'].map(name=>spawnSync('which',[name],{encoding:'utf8'})).find(result=>result.status===0)?.stdout.trim();
     assert.ok(chrome,'Preinstalled Chrome is unavailable; do not weaken the OS or install a paid browser');
-    browser=await chromium.launch({executablePath:chrome,headless:true,chromiumSandbox:true});
+    browser=await chromium.launch({executablePath:chrome,headless:true,chromiumSandbox:true,args:['--enable-automation']});
     proof.browser_version=browser.version();
     const command=await browser.newBrowserCDPSession();
     const {arguments:flags}=await command.send('Browser.getBrowserCommandLine');
