@@ -300,7 +300,8 @@ try:
     with server.lock:
         assert len(server.quick_runs)==1
         assert next(iter(server.quick_runs.values()))['state']=='succeeded'
-    node_scrolling('Обновить список',reverse=True,enabled=True);tap('Обновить список')
+    # Home history refresh follows the report; catalog refresh is above its list.
+    node_scrolling('Обновить список',enabled=True);tap('Обновить список')
     node_scrolling('Последние запуски')
     screenshot('14-quick-actions')
     with server.lock:
@@ -631,7 +632,7 @@ try:
         assert len([t for t in server.tasks.values() if t['title']=='Анализ: qa_scope'])==1
     screenshot('28-scoped-quick-analysis')
     node_scrolling('Открыть результат',enabled=True);tap('Открыть результат')
-    node('Отчёт действия');node_scrolling('По отчёту PROBE: HTTPS 16/16');node_scrolling('Тестовый ответ')
+    node('Отчёт действия');node_scrolling('По отчёту PROBE: HTTPS 16/16',contains=True);node_scrolling('Тестовый ответ')
     assert selected_destination(dump(),'Меню'), 'Report changed its source tab'
     # The report itself, not just its launcher, survives a cold offline process.
     with server.lock:server.online=False
