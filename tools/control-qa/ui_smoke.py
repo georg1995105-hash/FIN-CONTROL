@@ -202,6 +202,36 @@ def verify_chat_keyboard():
         time.sleep(.3)
     assert not keyboard_visible(), 'Android keyboard did not close after Back'
 
+def verify_poll_layout():
+    tap('Главная')
+    anchor='Состояние CONTROL'
+    node(anchor)
+    before=find_node(dump(),anchor).get('bounds')
+    started,released=threading.Event(),threading.Event()
+    with server.lock:
+        request_count=len(server.requests)
+        server.status_hold=(started,released)
+    try:
+        assert started.wait(25), 'Foreground status polling did not start'
+        during=find_node(dump(),anchor).get('bounds')
+        screenshot('46-home-during-status-poll')
+        assert during==before, f'Background poll moved visible content: {before} -> {during}'
+    finally:
+        with server.lock:server.status_hold=None
+        released.set()
+    deadline=time.monotonic()+12
+    while time.monotonic()<deadline:
+        with server.lock:
+            completed=any(row['path']=='/v1/status' and row['status']==200
+                          for row in server.requests[request_count:])
+        if completed:break
+        time.sleep(.2)
+    assert completed, 'Held status poll did not complete'
+    time.sleep(1)
+    after=find_node(dump(),anchor).get('bounds')
+    assert after==before, f'Completed status poll moved visible content: {before} -> {after}'
+    (OUT/'46-poll-layout.json').write_text(json.dumps({'before':before,'during':during,'after':after}))
+
 launcher_recoveries=0
 def start():
     """Wait for actual app UI; recover only the unrelated emulator launcher ANR."""
@@ -278,6 +308,7 @@ try:
     node_scrolling('Авто',reverse=True,enabled=True)
     select_theme('Авто')
     verify_chat_keyboard()
+    verify_poll_layout()
     section('Лимиты и использование')
     node('Квоты ChatGPT');node('Обычное использование приостановлено');node('5 часов · использовано 54%')
     screenshot('12-usage')

@@ -88,6 +88,7 @@ class Fixture(ThreadingHTTPServer):
         self.work_enabled=False;self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
         self.development_enabled=False;self.development_extended=True;self.development_jobs={};self.development_requests={};self.development_cancels=[];self.development_ci_stops=[]
         self.codex_allowed=False;self.long_inputs_enabled=False;self.requests=[];self.builtins_enabled=False
+        self.status_hold=None
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
@@ -149,6 +150,13 @@ class Handler(BaseHTTPRequestHandler):
         token=self.server.token
         return token is not None and hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+token)
     def do_GET(self):
+        # Hold only an authenticated lab status response, without taking the
+        # fixture lock while the native layout is inspected during an actual poll.
+        with self.server.lock:
+            hold=self.server.status_hold if self.path=='/v1/status' and self.server.online and self.authorized() else None
+        if hold is not None:
+            hold[0].set()
+            hold[1].wait(18)
         with self.server.lock:
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})

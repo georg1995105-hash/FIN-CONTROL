@@ -1212,7 +1212,10 @@ private fun observationTime(value: String): String =
                         style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
                 }
             }
-            if(s.busy||s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
+            // Polling must not insert/remove a child in the scrolling column.
+            Box(Modifier.fillMaxWidth().height(4.dp)) {
+                if(s.busy||s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
             if(s.error!=null||s.storageDamaged||s.cacheLocked||s.syncWarning) {
                 ControlCard("Требуется внимание") {
                     s.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
