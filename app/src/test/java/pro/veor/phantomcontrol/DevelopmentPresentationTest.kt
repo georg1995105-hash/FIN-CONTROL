@@ -29,4 +29,18 @@ class DevelopmentPresentationTest {
         assertTrue(developmentRefreshDue(0,60000,true,listOf(passed,failed,quarantine)))
         assertTrue(developmentRefreshDue(0,1,true,emptyList(),true))
     }
+    @Test fun cancellationWaitsForServerAndDoesNotHideUnknownOutcome() {
+        val queued=DevelopmentJob("q","queued",null)
+        assertTrue(queued.canCancel())
+        val stopping=queued.copy(state="running",cancelRequested=true)
+        assertFalse(stopping.canCancel())
+        assertTrue(stopping.needsProgressPolling())
+        assertTrue(stopping.progressLabel().contains("ожидается безопасное завершение"))
+        val cancelled=stopping.copy(state="cancelled")
+        assertFalse(cancelled.canCancel());assertFalse(cancelled.needsProgressPolling())
+        assertTrue(cancelled.progressLabel().startsWith("Поручение отменено"))
+        val unknown=stopping.copy(state="needs_review")
+        assertTrue(unknown.progressLabel().contains("Требуется проверка"))
+        assertFalse(unknown.progressLabel().contains("Поручение отменено"))
+    }
 }

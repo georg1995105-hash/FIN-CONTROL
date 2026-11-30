@@ -5,10 +5,14 @@ internal fun developmentLabel(state: String) = when (state) {
     "running" -> "Codex готовит изменения"
     "prepared" -> "Изменения подготовлены — проверка и публикация ещё не выполнены"
     "failed" -> "Не удалось подготовить изменения"
+    "cancelled" -> "Поручение отменено — дальнейшая публикация не запускалась"
     else -> "Требуется проверка результата"
 }
 
-internal fun DevelopmentJob.progressLabel(): String = when(publicationState) {
+internal fun DevelopmentJob.canCancel() = state in setOf("queued","running") && !cancelRequested
+
+internal fun DevelopmentJob.progressLabel(): String = if(cancelRequested && state=="running")
+    "Отмена запрошена — ожидается безопасное завершение текущего вызова" else when(publicationState) {
     "draft_pr" -> when(ciState) {
         "passed" -> "GitHub Actions: проверка точного коммита пройдена. PR ожидает ревью"
         "failed" -> "GitHub Actions: проверка не пройдена — выпуск запрещён"

@@ -15,7 +15,7 @@ internal data class DevelopmentCatalog(val projects: List<DevelopmentProject>,
     val limits: DevelopmentLimits = DevelopmentLimits())
 internal data class DevelopmentJob(val id: String, val state: String, val commit: String?,
     val publicationState: String? = null, val pullRequestUrl: String? = null,
-    val ciState: String? = null)
+    val ciState: String? = null, val cancelRequested: Boolean = false)
 /** A prepared Git candidate is not the final result: its draft PR and independent CI
  * arrive later from the publisher. Keep observing while the app is in foreground.
  * Terminal failures and independently verified final CI results need no polling.
@@ -32,12 +32,18 @@ internal fun DevelopmentJob.needsProgressPolling(): Boolean = when (state) {
 
 internal data class DevelopmentRequest(val id: String, val project: String, val base: String,
     val profile: String, val prompt: String, val paths: List<String>)
-internal data class DevelopmentReceipt(val id: String, val state: String, val commit: String?)
+internal data class DevelopmentReceipt(val id: String, val state: String, val commit: String?,
+    val cancelRequested: Boolean = false)
 
 private val devProjectId = Regex("[a-z][a-z0-9-]{0,39}")
 private val devSha = Regex("[0-9a-f]{40}")
 private val devProfile = Regex("codex:[a-zA-Z0-9_.-]+/[a-zA-Z0-9_-]+")
-private val devAllowedStates = setOf("queued", "running", "prepared", "failed", "needs_review")
+private val devAllowedStates = setOf("queued", "running", "prepared", "failed", "needs_review", "cancelled")
+
+private fun JSONObject.developmentCancelRequested():Boolean {
+    if(!has("cancel_requested"))return false
+    return get("cancel_requested").also{require(it is Boolean)} as Boolean
+}
 
 internal fun JSONObject.readDevelopmentCatalog(instance: String): DevelopmentCatalog {
     require(getString("instance_id") == instance)
@@ -85,7 +91,9 @@ internal fun JSONObject.readDevelopmentJobs(instance: String): List<DevelopmentJ
         val ci=publication?.optString("ci")?.takeIf{it.isNotBlank()}
         require(ci == null || (publicationState=="draft_pr" &&
             ci in setOf("waiting","running","passed","failed","unknown")))
-        DevelopmentJob(id, state, commit, publicationState, url, ci)
+        val cancelled=obj.developmentCancelRequested()
+        require(state!="cancelled" || cancelled)
+        DevelopmentJob(id, state, commit, publicationState, url, ci, cancelled)
     }.also { require(it.distinctBy(DevelopmentJob::id).size == it.size) }
 }
 
@@ -100,7 +108,9 @@ internal fun JSONObject.readDevelopmentReceipt(id: String): DevelopmentReceipt {
     val state = getString("state")
     val commit = if (isNull("commit")) null else getString("commit")
     require(state in devAllowedStates && (commit == null || devSha.matches(commit)))
-    return DevelopmentReceipt(id, state, commit)
+    val cancelled=developmentCancelRequested()
+    require(state!="cancelled" || cancelled)
+    return DevelopmentReceipt(id, state, commit, cancelled)
 }
 
 internal fun DevelopmentRequest.jsonBody(instance: String): JSONObject {

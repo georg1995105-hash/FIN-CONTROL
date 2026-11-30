@@ -4,6 +4,7 @@ import java.net.HttpURLConnection
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.UUID
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -38,6 +39,7 @@ class ControlApi private constructor(origin: String, internal val token: String?
             c.setRequestProperty("X-Phantom-Long-Answers", "1")
             c.setRequestProperty("X-Phantom-Long-Inputs", "1")
             c.setRequestProperty("X-Phantom-Long-Development", "1")
+            c.setRequestProperty("X-Phantom-Development-Cancel", "1")
             if (path.startsWith("/v1/actions")) c.setRequestProperty("X-Phantom-Quick-Steps", quickVersion.toString())
             require((path == "/v1/session") == (token == null))
             if (token != null) c.setRequestProperty("Authorization", "Bearer " + token)
@@ -170,6 +172,11 @@ class ControlApi private constructor(origin: String, internal val token: String?
     internal fun submitDevelopment(instance: String, draft: DevelopmentRequest): DevelopmentReceipt =
         request("/v1/projects/development/jobs", draft.jsonBody(instance))
             .readDevelopmentReceipt(draft.id)
+    internal fun cancelDevelopment(instance: String, id: String): DevelopmentReceipt {
+        require(UUID.fromString(id).toString()==id)
+        return request("/v1/projects/development/cancel",JSONObject().put("instance_id",instance).put("id",id))
+            .readDevelopmentReceipt(id).also{require(it.cancelRequested)}
+    }
 
     internal fun projectHistory(instance: String, project: String, before: Long?) =
         request("/v1/projects/history", JSONObject().put("instance_id", instance)

@@ -242,6 +242,11 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
                 shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
                     Text(job.progressLabel(), style=MaterialTheme.typography.titleSmall)
+                    if(state.snapshot?.features?.contains("development_cancel_v1")==true && job.canCancel()) {
+                        TextButton(onClick={state.cancelDevelopment(job)},enabled=canRequest && state.developmentJobsFresh) {
+                            Text("Отменить поручение Codex")
+                        }
+                    }
                     job.commit?.let { Text("Git: " + it.take(12), style=MaterialTheme.typography.bodySmall) }
                     job.pullRequestUrl?.let { url ->
                         TextButton(onClick = { browser.openUri(url) }, enabled = canRequest) {

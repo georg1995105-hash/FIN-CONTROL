@@ -154,6 +154,7 @@ def capture_frame_observation(name):
 
 def screenshot(name):
     (OUT/(name+'.png')).write_bytes(adb('exec-out','screencap','-p'))
+    print('QA_CHECKPOINT '+name,flush=True)
 
 
 def verify_settings(orientation):
@@ -794,6 +795,27 @@ try:
     if keyboard_visible():adb('shell','input','keyevent','4')
     screenshot('38-development-legacy-limit')
     with server.lock:assert len(server.development_requests)==1
+    # A separate synthetic queued job tests real native cancel and cold restore.
+    # The earlier long request and its exact single admission remain intact.
+    with server.lock:
+        cancel_id=str(uuid.uuid4())
+        server.development_requests[cancel_id]={**admission,'request_id':cancel_id,'request':'qa_queued_development_cancel'}
+        server.development_jobs[cancel_id]={'id':cancel_id,'state':'queued','commit':None,'cancel_requested':False}
+        before_cancel_tasks=len(server.tasks)
+    node_scrolling('Обновить ход разработки',reverse=True,enabled=True);tap('Обновить ход разработки')
+    node_scrolling('Отменить поручение Codex',enabled=True);tap('Отменить поручение Codex')
+    node_scrolling('Поручение отменено — дальнейшая публикация не запускалась')
+    with server.lock:
+        assert server.development_cancels==[cancel_id]
+        assert server.development_jobs[cancel_id]['state']=='cancelled'
+        assert len(server.tasks)==before_cancel_tasks
+        assert len(server.development_requests)==2
+    screenshot('39-development-cancel-confirmed')
+    adb('shell','am','force-stop',PKG);start()
+    node_scrolling('Тестовый проект',reverse=True,enabled=True);tap('Тестовый проект')
+    node_scrolling('Поручение отменено — дальнейшая публикация не запускалась')
+    with server.lock:assert server.development_cancels==[cancel_id]
+    screenshot('40-development-cancel-after-restart')
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     with server.lock:
         server.builtins_enabled=True

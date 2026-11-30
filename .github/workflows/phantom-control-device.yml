@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     # The complete contract now includes paced 7k input, cold restarts and
     # native-button/offline evidence. Preserve every assertion within one run.
-    timeout-minutes: 50
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +70,8 @@ jobs:
       - name: Verify screenshot, navigation and synthetic fixture helpers
         run: python3 -B -m unittest discover -s tools/control-qa -p 'test_*.py' -v
       - name: Real Android HTTPS UI contract
+        # Keep time for always-uploaded evidence if the emulator step times out.
+        timeout-minutes: 52
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35

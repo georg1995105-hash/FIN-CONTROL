@@ -469,6 +469,18 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         }
     }
     fun hasPendingDevelopment(project:String):Boolean = pendingDevelopment?.project==project
+    fun cancelDevelopment(job:DevelopmentJob) {
+        if(busy || !connected || stale || !developmentJobsFresh || !job.canCancel() ||
+            snapshot?.features?.contains("development_cancel_v1")!=true)return
+        runWork {
+            val receipt=repository.cancelDevelopment(job.id)
+            developmentJobs=developmentJobs.map{current->if(current.id==job.id)
+                current.copy(state=receipt.state,commit=receipt.commit,cancelRequested=receipt.cancelRequested) else current}
+            try{refreshDevelopmentJobsIfDue(force=true)}
+            catch(e:CancellationException){throw e}
+            catch(_:Exception){developmentJobsFresh=false;error="Запрос отмены принят. Актуальный результат ещё не получен."}
+        }
+    }
     fun retryPendingDevelopment() {
         val pending=pendingDevelopment ?: return
         if(busy || stale || !connected || developmentNeedsReview ||
@@ -699,11 +711,15 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     }
 }
 @Composable private fun ControlScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
-    var navigation by key(s.cacheLocked) {
-        rememberSaveable(stateSaver = Saver<ControlNavigation, String>(
-            save = { it.encode() }, restore = { ControlNavigation.restore(it) }
-        )) { mutableStateOf(ControlNavigation.restore(s.composerInput.navigation)) }
-    }
+    // A revoked journal replaces the whole navigation subtree, including its
+    // remembered slot lambdas. Replacing only the state delegate can leave old
+    // tab callbacks updating a different state from the visible page.
+    key(s.cacheLocked) { ControlNavigationScreen(s,theme,onTheme) }
+}
+@Composable private fun ControlNavigationScreen(s:ControlState,theme:String,onTheme:(String)->Unit){
+    var navigation by rememberSaveable(stateSaver = Saver<ControlNavigation, String>(
+        save = { it.encode() }, restore = { ControlNavigation.restore(it) }
+    )) { mutableStateOf(ControlNavigation.restore(s.composerInput.navigation)) }
     var navigationInstance by rememberSaveable { mutableStateOf(s.snapshot?.instanceId) }
     LaunchedEffect(s.snapshot?.instanceId,s.cacheLocked) {
         val next=s.snapshot?.instanceId
@@ -717,7 +733,7 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
         navigation = navigation.select(it);s.saveNavigation(navigation)
     }
     val closeReport:()->Unit={s.closeQuickReport();navigation=navigation.back();s.saveNavigation(navigation)}
-    val pageState = key(s.snapshot?.instanceId,s.cacheLocked) { rememberSaveableStateHolder() }
+    val pageState = key(s.snapshot?.instanceId) { rememberSaveableStateHolder() }
     BackHandler(navigation.canGoBack) {
         if(navigation.page==14)s.closeQuickReport()
         navigation = navigation.back();s.saveNavigation(navigation)

@@ -120,3 +120,41 @@ Phone and tablet share the supplied P./PHANTOM CONTROL header and a consistent r
 Code39 also corrects that actual catalog-refresh defect: an explicit general Refresh reloads an already loaded quick-action catalog after server status, using the existing read-only authenticated endpoint. Newly deployed built-ins no longer remain hidden behind the encrypted old catalog. This adds no model request, new probe or background polling loop. The native assertion that exposed the defect is retained. The final revocation scenario waits for the prior refresh to finish and taps a previously captured actual enabled Refresh control once, so a concurrent poll can lock it safely; an actual post-revocation status401 and the locked UI are still mandatory.
 
 The release verifier additionally reads every actual native ELF without extraction, validates ABI/header/load boundaries and16KiB load alignment for64-bit Android, preserving legitimate4KiB32-bit compatibility. This complements the existing signature, exact package/version/digest/ABI and ZIP16KiB checks. Its malformed-header, wrong-architecture, missing-ABI and64-bit4KiB fixtures run before the trusted signing build; the actual signed code38 libraries passed the parser separately. This is not physical ARM or16KiB-device acceptance. Native rendering counters are collected over an uninterrupted chat/input/model/poll window on the emulator; no physical jank threshold is invented. Debug APK retention is one day; required signed/UI evidence retention is preserved.
+
+
+## Development cancellation (code40, prepared; not release)
+
+The optional `development_cancel_v1` capability adds an authenticated cancel
+control to queued/running Codex jobs. A receipt is required before showing an
+accepted cancellation request. A running call remains visibly pending until
+the server confirms its safe completion; unknown external outcomes retain the
+review state. The app keeps polling pending cancellation, disables repeat
+buttons and does not silently replace the selected model or effort. New
+cancelled receipt/list states are explicitly negotiated, preserving old
+server and client parsing. Interrupted acknowledgements can be reconciled by
+the same job ID without a second development admission.
+
+The native synthetic scenario now seeds a separate queued job, taps the real
+cancel button once, verifies its exact ID, confirms no task/provider admission
+and checks the authoritative cancelled result after process restart. This
+scenario is prepared, not yet accepted. Server source has310 warnings-as-errors
+regressions passing; mandatory private hosted CI is still blocked by the
+account's exhausted free allowance. Android builds/emulators remain hosted.
+
+Code39's exact app SHA ed83f260ce8dd51fda916d5e25c01ce585aa2262 passed build,
+unit, lint and all4 signing/38-to-39 upgrade jobs. Its full native UI workflow
+finished with the same final post-revocation navigation failure on phone and
+tablet: the selected Menu tab and visible Home body became inconsistent after the
+journal lock changed. The prior code re-keyed only the navigation state
+delegate; Code40 keys the whole
+navigation subtree at the journal-lock boundary. The existing real401,
+locked-data, Menu-to-Settings and process-restart assertions remain mandatory;
+this source fix has not yet passed the native workflow. Both39 runs reached
+and passed complete long-Codex handoff/restart/single admission, legacy limit
+retention, native MONITOR/no-model and offline builtin refusal. Those partial
+proofs do not make the full run successful. Emulator HWUI counters are retained
+without a physical performance claim (phone181frames/161janky in the measured
+window); physical ARM and performance acceptance remain open. Public storefront read-only
+Chrome run46346282676 passed four responsive widths and current static hashes;
+no checkout, customer account or subscription was used. This does not replace
+YooKassa sandbox, physical ARM, root repair acceptance or production OTA.
