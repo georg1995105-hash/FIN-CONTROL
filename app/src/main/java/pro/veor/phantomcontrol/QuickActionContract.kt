@@ -174,6 +174,25 @@ internal fun negotiatedQuickVersion(features:Set<String>):Int = when {
     else -> 2
 }
 
+internal fun nativeProbeSummary(total:Int,ok:Int,fresh:Boolean,transfer:String):String {
+    require(total in 1..128 && ok in 0..total && transfer in setOf("verified","partial"))
+    require(transfer!="verified" || ok==total)
+    return "По отчёту PROBE: HTTPS $ok/$total; передача данных " +
+        (if(transfer=="verified")"подтверждена" else "подтверждена не полностью") +
+        (if(fresh)". Цикл актуален." else ". Цикл устарел.") +
+        " Точки выхода, DNS, смена сети, регионы и сессии пользователей не подтверждены."
+}
+
+private fun JSONObject.nativeProbeDescription():String {
+    val probe=optJSONObject("native_probe")?:return ""
+    return runCatching {
+        require(probe.get("version")==1 && probe.getString("scope")=="native_test_account_client_cycle")
+        val total=probe.get("profiles_total");val ok=probe.get("profiles_ok");val fresh=probe.get("fresh")
+        require(total is Int && ok is Int && fresh is Boolean)
+        " "+nativeProbeSummary(total,ok,fresh,probe.getString("transfer"))
+    }.getOrDefault(" Данные PROBE не подтверждены.")
+}
+
 private fun JSONObject.summary(step: String): String = when (step) {
     "panel" -> {
         val c=getJSONObject("counts")
@@ -221,7 +240,8 @@ private fun JSONObject.summary(step: String): String = when (step) {
         val count = optJSONArray("services")?.length() ?: 0
         val summary = (if (fresh) "Наблюдение актуально" else "Наблюдение устарело") +
             ". Сервисов: $count; ошибок: $bad; нестабильных: $degraded. Статус: $state."
-        if (step == "health") summary else "$summary Без подтверждения: $unknown."
+        (if (step == "health") summary else "$summary Без подтверждения: $unknown.") +
+            (if(step=="vpn")nativeProbeDescription() else "")
     }
     "quota" -> {
         val windows = optJSONObject("windows")

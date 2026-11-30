@@ -354,6 +354,8 @@ class Handler(BaseHTTPRequestHandler):
                         'projects':{'projects':self.server.projects},
                         'vpn':{'fresh':True,'state':'unknown',
                                'counts':{'ok':0,'degraded':0,'failed':0,'unknown':1},
+                               'native_probe':{'version':1,'scope':'native_test_account_client_cycle',
+                                   'profiles_total':16,'profiles_ok':16,'fresh':True,'transfer':'verified'},
                                'services':[{'name':'Тест VPN','state':'unknown'}]}
                     }[step]
                     results.append({'step':step,'state':'succeeded','data':payload})

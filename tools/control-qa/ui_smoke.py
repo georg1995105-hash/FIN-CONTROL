@@ -284,7 +284,7 @@ try:
         assert len(server.quick_actions)==1
         assert len(server.quick_save_ids)==2
         assert server.quick_save_ids[0]==server.quick_save_ids[1]
-    tap('Обновить список')
+    node_scrolling('Обновить список',reverse=True,enabled=True);tap('Обновить список')
     node('qa_health')
     # The saved shortcut on Home must execute the real authenticated read-only
     # action and open its result, not just navigate to an empty section.
@@ -300,7 +300,7 @@ try:
     with server.lock:
         assert len(server.quick_runs)==1
         assert next(iter(server.quick_runs.values()))['state']=='succeeded'
-    node_scrolling('Обновить список',enabled=True);tap('Обновить список')
+    node_scrolling('Обновить список',reverse=True,enabled=True);tap('Обновить список')
     node_scrolling('Последние запуски')
     screenshot('14-quick-actions')
     with server.lock:
@@ -609,7 +609,7 @@ try:
     tap('Главная')
     # Upgrade the negotiated catalog without replacing the working v2 contract.
     with server.lock:server.advanced_quick=True
-    tap('Обновить');section('Быстрые действия');tap('Обновить список')
+    tap('Обновить');section('Быстрые действия');node_scrolling('Обновить список',reverse=True,enabled=True);tap('Обновить список')
     node_scrolling('Создать',reverse=True,enabled=True);tap('Создать')
     enter('Название','qa_scope');enter('Что нужно сделать','Explain_VPN_evidence')
     node_scrolling('VPN',enabled=True);tap('VPN')
@@ -631,7 +631,7 @@ try:
         assert len([t for t in server.tasks.values() if t['title']=='Анализ: qa_scope'])==1
     screenshot('28-scoped-quick-analysis')
     node_scrolling('Открыть результат',enabled=True);tap('Открыть результат')
-    node('Отчёт действия');node_scrolling('Тестовый ответ')
+    node('Отчёт действия');node_scrolling('По отчёту PROBE: HTTPS 16/16');node_scrolling('Тестовый ответ')
     assert selected_destination(dump(),'Меню'), 'Report changed its source tab'
     # The report itself, not just its launcher, survives a cold offline process.
     with server.lock:server.online=False
@@ -646,7 +646,7 @@ try:
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     # Negotiate v4 only after preserving the earlier v2/v3 scenarios.
     with server.lock:server.panel_feature=True
-    tap('Обновить');section('Быстрые действия');tap('Обновить список')
+    tap('Обновить');section('Быстрые действия');node_scrolling('Обновить список',reverse=True,enabled=True);tap('Обновить список')
     node_scrolling('Создать',reverse=True,enabled=True);tap('Создать')
     enter('Название','qa_panel')
     node_scrolling('Панель',enabled=True);tap('Панель')
@@ -718,6 +718,7 @@ try:
     node_scrolling('Сообщение',enabled=True);enter('Сообщение','qa_long_answer')
     node_scrolling('Отправить',enabled=True);tap('Отправить')
     long_task=wait_task('qa_long_answer')
+    node('Новый диалог',55,enabled=True)  # Admission alone is not completion; wait for the client to reconcile it.
     with server.lock:
         expected='LONG_START '+('я'*6000)+' LONG_END'
         assert server.tasks[long_task['id']]['result']==expected
