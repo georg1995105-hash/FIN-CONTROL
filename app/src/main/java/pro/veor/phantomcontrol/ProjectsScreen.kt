@@ -157,7 +157,6 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
     }
     var advanced by rememberSaveable(project.id) { mutableStateOf(false) }
     var profile by rememberSaveable(project.id) { mutableStateOf(saved.profile.orEmpty()) }
-    var profileMenu by rememberSaveable(project.id) { mutableStateOf(false) }
     LaunchedEffect(registered?.base,limits.sourcePaths) {
         val available=registered?.paths.orEmpty()
         selectedPaths=selectedPaths.filter { it in available }.ifEmpty { available.take(limits.sourcePaths) }
@@ -184,19 +183,12 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
                 request=imported
                 state.editDevelopmentDraft(project.id,DevelopmentDraft(imported,profile,selectedPaths))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { profileMenu = true }, enabled = canRequest && profiles.isNotEmpty()) {
-                    Text(if (profile.isEmpty()) "Выбрать Codex" else profile.substringAfter("codex:"))
-                }
-                DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
-                    profiles.forEach { choice ->
-                        DropdownMenuItem(text = { Text(choice.substringAfter("codex:")) },
-                            onClick = { profile = choice; profileMenu = false; state.editDevelopmentDraft(project.id,DevelopmentDraft(request,choice,selectedPaths)) })
-                    }
-                }
-                TextButton(onClick = { advanced = !advanced }, enabled = canRequest) {
-                    Text(if (advanced) "Скрыть файлы" else "Область изменений")
-                }
+            ProfilePicker(profiles,profile,canRequest && profiles.isNotEmpty()) { choice ->
+                profile=choice
+                state.editDevelopmentDraft(project.id,DevelopmentDraft(request,choice,selectedPaths))
+            }
+            TextButton(onClick = { advanced = !advanced }, enabled = canRequest) {
+                Text(if (advanced) "Скрыть файлы" else "Область изменений")
             }
             if (advanced) {
                 Text("Разрешённые файлы", style = MaterialTheme.typography.labelMedium)

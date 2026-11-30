@@ -67,11 +67,13 @@ def work_projection(server,long_development=False):
     for ident,job in server.development_jobs.items():
         text=server.development_requests[ident]['request']
         if not long_development and len(text)>4000:text=text[:3500]+' [Сокращённый просмотр; полный текст сохранён]'
+        publication=job.get('publication')
+        phase=(publication.get('ci') or publication['state']) if publication and job['state']=='prepared' else job['state']
         rows.append({'request_id':ident,'journal_instance':server.instance_id,'kind':'development',
-            'origin':'owner','title':text,'state':job['state'],'phase':job['publication']['ci'],
+            'origin':'owner','title':text,'state':job['state'],'phase':phase,
             'profile':server.development_requests[ident]['profile'],'updated_at':None,
-            'evidence':[{'kind':'candidate','sha':job['commit']},
-                        {'kind':'publication',**job['publication']}],'provider_usage':None})
+            'evidence':([{'kind':'candidate','sha':job['commit']}] if job.get('commit') else [])+
+                       ([{'kind':'publication',**publication}] if publication else []),'provider_usage':None})
     revision=hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
     return {'schema_version':1,'journal_instance':server.instance_id,'revision':revision,
             'restore_pending':False,'tasks':rows[:64],'has_more':len(rows)>64}

@@ -15,7 +15,13 @@ internal fun DevelopmentJob.progressLabel(): String = if(cancelRequested && stat
     "Отмена запрошена — ожидается безопасное завершение текущего вызова" else when(publicationState) {
     "draft_pr" -> when(ciState) {
         "passed" -> "GitHub Actions: проверка точного коммита пройдена. PR ожидает ревью"
-        "failed" -> "GitHub Actions: проверка не пройдена — выпуск запрещён"
+        "failed" -> when(ciFailure) {
+            "not_started" -> "GitHub Actions: проверка не запустилась — требуется доступ к CI; выпуск запрещён"
+            "verification_failed" -> "GitHub Actions: ошибка сборки, тестов или анализа — выпуск запрещён"
+            "cancelled" -> "GitHub Actions: проверка отменена — выпуск запрещён"
+            "timed_out" -> "GitHub Actions: время проверки истекло — выпуск запрещён"
+            else -> "GitHub Actions: проверка не пройдена — выпуск запрещён"
+        }
         "running" -> "GitHub Actions: проверка выполняется"
         "waiting" -> "Черновой PR создан — ожидает GitHub Actions"
         "unknown" -> "GitHub Actions: результат не подтверждён"

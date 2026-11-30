@@ -188,6 +188,11 @@ def verify_chat_keyboard():
         while not keyboard_visible() and time.monotonic()<deadline:
             time.sleep(.3)
         assert keyboard_visible(), 'Android keyboard did not open for the chat editor'
+        # Service intent alone is not proof that the actual IME surface was
+        # drawn. Retain the native window/insets evidence for visual review.
+        time.sleep(1)
+        (OUT/'17-chat-input-method.txt').write_bytes(adb('shell','dumpsys','input_method'))
+        (OUT/'17-chat-ime-windows.txt').write_bytes(adb('shell','dumpsys','window','windows'))
         screenshot('17-chat-keyboard')
         adb('shell','input','keyevent','4')
         deadline=time.monotonic()+8
@@ -771,20 +776,42 @@ try:
     node_scrolling('Что необходимо разработать или исправить',enabled=True)
     tap('Что необходимо разработать или исправить');wait_editor(expected_development)
     if keyboard_visible():adb('shell','input','keyevent','4')
+    # Codex has the same two-stage model/effort selector as Chat. Selecting a
+    # different advertised profile must survive process death and reach the
+    # actual authenticated admission, without silently reverting to a default.
+    node_scrolling('Выбрать модель',enabled=True);tap('Выбрать модель')
+    tap('codex:fixture-02');tap('codex:fixture-02/high')
     time.sleep(1)  # Allow the encrypted draft write to settle before process death.
     adb('shell','am','force-stop',PKG);start()
     node_scrolling('Тестовый проект',reverse=True,enabled=True);tap('Тестовый проект')
     node_scrolling('Что необходимо разработать или исправить',enabled=True)
     tap('Что необходимо разработать или исправить');wait_editor(expected_development)
     if keyboard_visible():adb('shell','input','keyevent','4')
+    node_scrolling('codex:fixture-02/high')
     node_scrolling('Поручить разработку',enabled=True);tap('Поручить разработку')
     node_scrolling('GitHub Actions: проверка точного коммита пройдена. PR ожидает ревью')
     with server.lock:
         assert len(server.development_requests)==1
         admission=next(iter(server.development_requests.values()))
         assert admission['request']==expected_development
+        assert admission['profile']=='codex:fixture-02/high'
         assert admission['paths']==['src/file'+str(n)+'.kt' for n in range(7)]
     screenshot('37-development-long-handoff')
+    # A refused workflow must be shown as not started, without submitting a
+    # replacement development request or claiming a source-code failure.
+    with server.lock:
+        publication=server.development_jobs[admission['request_id']]['publication']
+        publication.update(ci='failed',ci_failure='not_started')
+    node_scrolling('Обновить ход разработки',reverse=True,enabled=True);tap('Обновить ход разработки')
+    node_scrolling('GitHub Actions: проверка не запустилась — требуется доступ к CI; выпуск запрещён')
+    with server.lock:assert len(server.development_requests)==1
+    screenshot('41-development-ci-not-started')
+    section('История поручений')
+    enter('Поиск поручений','qa_long_answer')
+    node_scrolling('GitHub Actions: проверка не запустилась — требуется доступ к CI; выпуск запрещён')
+    screenshot('42-development-ci-unified-history')
+    tap('Codex')
+    node_scrolling('Тестовый проект',reverse=True,enabled=True);tap('Тестовый проект')
     # A legacy server limit blocks a new send while retaining the complete draft.
     with server.lock:server.development_extended=False
     node_scrolling('Обновить ход разработки',reverse=True,enabled=True);tap('Обновить ход разработки')

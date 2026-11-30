@@ -9,18 +9,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
-@Composable internal fun AutopilotControls(state:ControlState) {
+@Composable internal fun AutopilotControls(state:ControlState,compact:Boolean=false,onDetails:(()->Unit)?=null) {
     val auto=state.snapshot?.automation?:return
     val current=state.connected && !state.stale
     val canRequest=current && !state.busy
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
         if(current && auto.state!="unknown") Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text(if(auto.state=="on")"Автопилот включён" else "Автопилот выключен",Modifier.weight(1f))
+            val label=if(auto.state=="on")"Автопилот включён" else "Автопилот выключен"
+            if(compact && onDetails!=null)TextButton(onClick=onDetails,modifier=Modifier.weight(1f)) {Text(label)}
+            else Text(label,Modifier.weight(1f))
             Switch(checked=auto.state=="on",onCheckedChange=state::switchAutopilot,
                 modifier=Modifier.semantics{contentDescription="Переключить автопилот"},
                 enabled=canRequest && (auto.enabled || auto.canEnable))
         } else Text("Автопилот: состояние не подтверждено",style=MaterialTheme.typography.titleSmall)
-        if(!auto.canEnable && !auto.enabled)Text("Включение недоступно: проверенная политика или исполнитель не готовы.",
+        if(!auto.canEnable && !auto.enabled)Text(if(compact)"Исполнитель автопилота не готов." else
+            "Включение недоступно: проверенная политика или исполнитель не готовы.",
             style=MaterialTheme.typography.bodySmall)
         state.autopilotIntent?.let { pending ->
             Text("Запрос «"+(if(pending.enabled)"Включить" else "Выключить")+"» не подтверждён. Состояние показано по последним данным сервера.",

@@ -200,7 +200,11 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
     val catalog = state.quickCatalog
     val enabled = state.connected && !state.stale && !state.busy &&
         !state.storageDamaged && !state.cacheLocked
-    ControlCard("Мои действия", if((catalog?.version?:2)>=3)"Операции в выбранной области" else "Готовые проверки без расходования квот ИИ") {
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("Быстрые действия",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            TextButton(onClick = showActions) { Text("Изменить") }
+        }
         val actions = catalog?.builtins.orEmpty().map{it.definition()}+orderedQuickDefinitions(catalog?.actions.orEmpty(),state.quickOrder)
         if (actions.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -216,7 +220,16 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier.widthIn(min = 132.dp, max = 224.dp)
                             ) {
-                                Icon(shortcutIcon(state.quickIcons[action.id]),contentDescription=null,
+                                val builtin=catalog?.builtins?.firstOrNull{it.id==action.id}?.key
+                                val icon=when(builtin) {
+                                    "monitor","vpn"->ControlIcons.Pulse
+                                    "fix_all"->Icons.Filled.Build
+                                    "panel"->ControlIcons.Layers
+                                    "store"->ControlIcons.Store
+                                    "backups"->ControlIcons.Database
+                                    else->shortcutIcon(state.quickIcons[action.id] ?: action.settings?.icon)
+                                }
+                                Icon(icon,contentDescription=null,
                                     modifier=Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(action.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -231,15 +244,15 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
         if(catalog?.builtins?.isNotEmpty()==true)TextButton(onClick={
             state.editQuickDraft(QuickEditorDraft(open=true));showActions()
         },enabled=enabled && catalog.actions.size<catalog.maxActions) {Text("Добавить действие")}
-        TextButton(onClick = showActions) { Text("Настроить действия") }
         state.quickResult?.let { result ->
-            HorizontalDivider()
+          ControlCard("Последний результат") {
             Text(if (result.state == "succeeded") "Результат проверки" else statusLabel(result.state),
                 style = MaterialTheme.typography.titleSmall)
             if (result.replayed) Text("Сохранённый результат", style = MaterialTheme.typography.labelSmall)
             result.reports.take(1).forEach { report ->
                 Text(quickStepNames.getValue(report.step), style = MaterialTheme.typography.titleSmall)
-                Text(report.description, style = MaterialTheme.typography.bodyMedium)
+                Text(report.description, style = MaterialTheme.typography.bodySmall,
+                    maxLines=3,overflow=TextOverflow.Ellipsis)
             }
             result.analysis?.let { analysis ->
                 Text("Codex · анализ: "+statusLabel(analysis.state),style=MaterialTheme.typography.titleSmall)
@@ -248,14 +261,17 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
             if(result.analysisStatus=="unavailable")Text("Для дополнительного анализа выберите профиль Codex.")
             TextButton(onClick={state.openQuickResult(result.id)},enabled=state.canOpenQuickResult(result.id)){Text("Открыть отчёт")}
             TextButton(onClick=state::loadQuickActions,enabled=enabled) { Text("Обновить список") }
+          }
         }
         if(state.quickHistory.isNotEmpty()) {
+          ControlCard(null) {
             Text("Последние запуски",style=MaterialTheme.typography.titleSmall)
-            state.quickHistory.take(3).forEach { run ->
+            state.quickHistory.take(1).forEach { run ->
                 val title=catalog?.allDefinitions()?.firstOrNull{it.id==run.actionId}?.title ?: "Удалённое действие"
                 Text(title+" — "+statusLabel(run.state).replaceFirstChar{it.lowercase()},
                     style=MaterialTheme.typography.bodySmall)
             }
+          }
         }
     }
 }

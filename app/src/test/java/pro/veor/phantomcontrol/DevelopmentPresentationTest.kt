@@ -43,4 +43,17 @@ class DevelopmentPresentationTest {
         assertTrue(unknown.progressLabel().contains("Требуется проверка"))
         assertFalse(unknown.progressLabel().contains("Поручение отменено"))
     }
+    @Test fun workflowThatNeverStartedDoesNotClaimSourceVerificationFailure() {
+        val blocked=failed.copy(ciFailure="not_started")
+        assertTrue(blocked.progressLabel().contains("не запустилась"))
+        assertTrue(blocked.progressLabel().contains("выпуск запрещён"))
+        assertFalse(blocked.progressLabel().contains("ошибка сборки"))
+        assertTrue(failed.copy(ciFailure="verification_failed").progressLabel().contains("ошибка сборки"))
+        assertFalse(passed.copy(ciFailure="not_started").progressLabel().contains("не запустилась"))
+        val work=WorkTask("a","development","owner","Request","prepared","failed",null,null,
+            listOf(WorkEvidence("publication",state="draft_pr",ci="failed",ciFailure="not_started")))
+        assertEquals(blocked.progressLabel(),work.progressLabel())
+        assertTrue(work.copy(evidence=listOf(WorkEvidence("publication",state="draft_pr",ci="passed")))
+            .progressLabel().contains("пройдена"))
+    }
 }

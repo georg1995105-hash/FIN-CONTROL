@@ -910,37 +910,26 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun DashboardConnection(s:ControlState,snap:Snapshot?,navigate:(Int)->Unit) {
-    ControlCard("Состояние CONTROL") {
-                        FlowRow(
-                            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            StateTag(if(!s.connected)"unknown" else if(s.stale)"degraded" else "ok",
-                                if(!s.connected)"Не подключён" else if(s.stale)"Нет связи" else "Подключён")
-                            if(snap!=null) TextButton(onClick={navigate(12)}) {
-                                Text("Автопилот: "+if(s.stale) "Не подтверждён" else statusLabel(snap.autopilot))
-                            }
-                        }
-                        if(snap?.automation!=null)AutopilotControls(s)
-                        if(snap==null)Text(if(s.connected)"Ожидание данных сервера." else
-                            "Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.")
-                        else {
-                            val failed=snap.services.count{it.state=="failed"}
-                            val degraded=snap.services.count{it.state=="degraded"}
-                            val unknown=snap.services.count{it.state=="unknown"}
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                DashboardMetric("Сервисы",snap.services.size,Modifier.weight(1f))
-                                DashboardMetric("Сбои",failed,Modifier.weight(1f))
-                                DashboardMetric("Проверить",degraded+unknown,Modifier.weight(1f))
-                            }
-                            Text("Наблюдение: "+observationTime(snap.observedAt),
-                                style=MaterialTheme.typography.bodySmall,
-                                color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Button(onClick={if(s.connected)s.refresh() else navigate(3)},enabled=!s.busy){
-                            Text(if(s.connected)"Обновить состояние" else "Подключение")
-                        }
-                    }
+    ControlCard(null) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("Состояние CONTROL",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            StateTag(if(!s.connected)"unknown" else if(s.stale)"degraded" else "ok",
+                if(!s.connected)"Не подключён" else if(s.stale)"Нет связи" else "Подключён")
+        }
+        if(snap!=null && snap.automation==null)TextButton(onClick={navigate(12)}) {
+            Text("Автопилот: "+if(s.stale)"Не подтверждён" else statusLabel(snap.autopilot))
+        }
+        if(snap?.automation!=null)AutopilotControls(s,compact=true,onDetails={navigate(12)})
+        if(snap==null)Text(if(s.connected)"Ожидание данных сервера." else
+            "Подключите персональный сервер, чтобы увидеть задачи, квоты и сервисы.")
+        else Text("Наблюдение: "+observationTime(snap.observedAt),
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(!s.connected || s.stale)Button(onClick={if(s.connected)s.refresh() else navigate(3)},enabled=!s.busy) {
+            Text(if(s.connected)"Обновить состояние" else "Подключение")
+        }
+    }
 }
 
 private fun observationTime(value: String): String =
@@ -989,10 +978,14 @@ private fun observationTime(value: String): String =
     }
 }
 @Composable private fun DashboardRecent(s:ControlState,snap: Snapshot,navigate:(Int)->Unit) {
-    snap.work?.let { work -> WorkQueueCard(s,work,false);return }
-    val recent = snap.tasks.filter { it.state in setOf("succeeded","failed","needs_review") }.take(3)
+    snap.work?.let { work ->
+        WorkQueueCard(s,work,false,limit=1)
+        TextButton(onClick={navigate(9)}){Text("История поручений")}
+        return
+    }
+    val recent = snap.tasks.filter { it.state in setOf("succeeded","failed","needs_review") }.take(1)
     val development=if(snap.features.contains("project_development_v1"))
-        s.developmentJobs.filterNot{it.needsProgressPolling()}.take(3) else emptyList()
+        s.developmentJobs.filterNot{it.needsProgressPolling()}.take(1) else emptyList()
     if (recent.isNotEmpty() || development.isNotEmpty()) ControlCard("Последние результаты") {
         if(development.isNotEmpty() && (!s.developmentJobsFresh || s.stale))
             Text("Разработка: последние известные состояния",style=MaterialTheme.typography.bodySmall)
@@ -1018,18 +1011,26 @@ private fun observationTime(value: String): String =
 }
 
 @Composable private fun DashboardInfra(s:ControlState,snap:Snapshot,navigate:(Int)->Unit) {
-    ControlCard("Инфраструктура","Краткая сводка наблюдений") {
-                        val problems=snap.services.filter{it.state!="ok"}
-                        if(problems.isEmpty())Text(if(snap.services.isEmpty())
-                            "Наблюдений пока нет." else "Подтверждённых отказов в наблюдениях нет.")
-                        problems.take(3).forEach{item->
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                Text(item.name,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                                StateTag(if(s.stale)"unknown" else item.state)
-                            }
-                        }
-                        TextButton(onClick={navigate(4)}){Text("Подробнее")}
-                    }
+    ControlCard(null) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("Инфраструктура",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            TextButton(onClick={navigate(4)}){Text("Подробнее")}
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            DashboardMetric("Сервисы",snap.services.size,Modifier.weight(1f))
+            DashboardMetric("Сбои",snap.services.count{it.state=="failed"},Modifier.weight(1f))
+            DashboardMetric("Проверить",snap.services.count{it.state in setOf("degraded","unknown")},Modifier.weight(1f))
+        }
+        val problems=snap.services.filter{it.state!="ok"}
+        if(problems.isEmpty())Text(if(snap.services.isEmpty())"Наблюдений пока нет." else
+            "Подтверждённых отказов в наблюдениях нет.")
+        problems.take(3).forEach{item->
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(item.name,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                StateTag(if(s.stale)"unknown" else item.state)
+            }
+        }
+    }
 }
 
 @Composable private fun StateTag(state:String, override:String?=null) {
@@ -1221,13 +1222,13 @@ private fun observationTime(value: String): String =
             when(page) {
                 0 -> {
                     DashboardConnection(s,snap,navigate)
+                    if(snap!=null)DashboardInfra(s,snap,navigate)
                     if(s.connected && snap?.features?.contains("quick_actions_v1")==true)
                         HomeQuickActions(s) { navigate(7) }
                     if(snap!=null) {
                         ControlColumns(tabletGrid,
-                            start={DashboardTasks(s,snap,navigate)},
-                            end={DashboardInfra(s,snap,navigate)})
-                        DashboardRecent(s,snap,navigate)
+                            start={DashboardRecent(s,snap,navigate)},
+                            end={DashboardTasks(s,snap,navigate)})
                     }
                 }
                 1,2 -> {

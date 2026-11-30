@@ -76,7 +76,7 @@ import androidx.compose.ui.unit.dp
     TextButton(onClick={state.openHistory("diagnose")},enabled=!state.busy) { Text("Более ранние результаты") }
 }
 
-@Composable internal fun WorkQueueCard(state: ControlState, work:WorkSnapshot, active:Boolean) {
+@Composable internal fun WorkQueueCard(state: ControlState, work:WorkSnapshot, active:Boolean,limit:Int=5) {
     val tasks=work.tasks.filter{it.active==active}
     var order by remember(work.instance) { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(tasks.map{it.key}) { order=order+tasks.map{it.key}.filter{it !in order} }
@@ -85,7 +85,9 @@ import androidx.compose.ui.unit.dp
         if(work.restorePending) Text("Журнал восстановлен. Работа остановлена до независимой сверки.")
         if(tasks.isEmpty()) Text(if(state.stale) "Наличие поручений не подтверждено." else
             if(active) "Сейчас нет выполняемых поручений." else "Результатов пока нет.")
-        tasks.sortedBy{order.indexOf(it.key).takeIf{index->index>=0} ?: Int.MAX_VALUE}.take(5).forEach { task ->
+        val ordered=if(active)tasks.sortedBy{order.indexOf(it.key).takeIf{index->index>=0} ?: Int.MAX_VALUE}
+            else tasks // The server orders completed records by actual update time.
+        ordered.take(limit).forEach { task ->
             key(task.key) { WorkResultCard(state,task) }
         }
     }
@@ -98,8 +100,7 @@ import androidx.compose.ui.unit.dp
     Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text(task.title,style=MaterialTheme.typography.titleSmall,maxLines=if(expanded) 12 else 2)
-            Text(if(task.kind=="development" && task.state=="prepared" && task.phase=="running")
-                "GitHub Actions: проверка выполняется" else task.phaseLabel(),style=MaterialTheme.typography.bodyMedium)
+            Text(task.progressLabel(),style=MaterialTheme.typography.bodyMedium)
             task.updatedAt?.let{Text(formatQuotaTime(it.toLong()),style=MaterialTheme.typography.labelSmall)}
             TextButton(onClick={expanded=!expanded}) { Text(if(expanded) "Свернуть" else "Результат и доказательства") }
             if(expanded) {

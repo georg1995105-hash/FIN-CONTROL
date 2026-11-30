@@ -1,10 +1,28 @@
 import unittest
-from fixture import advance_tasks, recent_tasks, task_record, terminal_history
+from types import SimpleNamespace
+from fixture import advance_tasks, recent_tasks, task_record, terminal_history,work_projection
 
 def task(ident,state,updated,due):
     return dict(id=ident,kind='diagnose',title=ident,state=state,updated=updated,due=due,result='')
 
 class FixtureTests(unittest.TestCase):
+    def test_unpublished_development_states_do_not_require_a_pr_or_candidate(self):
+        ident='00000000-0000-4000-8000-000000000001'
+        server=SimpleNamespace(instance_id=ident,tasks={},quick_runs={},quick_actions={},
+            development_requests={ident:{'request':'cancel fixture','profile':'codex:fixture-02/high'}},
+            development_jobs={})
+        previous=None
+        for state in ('queued','running','cancelled','failed','needs_review'):
+            server.development_jobs[ident]={'id':ident,'state':state,'commit':None}
+            result=work_projection(server);row=result['tasks'][0]
+            self.assertEqual(row['phase'],state);self.assertEqual(row['evidence'],[])
+            self.assertNotEqual(result['revision'],previous);previous=result['revision']
+        server.development_jobs[ident]={'id':ident,'state':'prepared','commit':'b'*40,
+            'publication':{'state':'draft_pr','ci':'failed','ci_failure':'not_started'}}
+        row=work_projection(server)['tasks'][0]
+        self.assertEqual(row['phase'],'failed')
+        self.assertEqual(row['evidence'][1]['ci_failure'],'not_started')
+
     def test_recovered_task_visible_before_old_history(self):
         rows={t['id']:t for t in [task('old','succeeded',1,1),task('cancelled','cancelled',3,20),task('recovered','running',4,5)]}
         self.assertEqual([r['id'] for r in recent_tasks(rows)],['recovered','cancelled','old'])
