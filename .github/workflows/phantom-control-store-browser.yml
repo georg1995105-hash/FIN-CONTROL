@@ -14,8 +14,6 @@ jobs:
     if: github.repository == 'georg1995105-hash/FIN-CONTROL' && github.ref == 'refs/heads/work/phantom-control-20261128'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    env:
-      RUNNER_ENVIRONMENT: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -39,6 +37,8 @@ jobs:
               archive.extractall(root,filter='data')
           PYSDK
       - name: Public storefront in normal sandboxed Chrome
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: node tools/control-qa/store_browser.cjs
       - name: Public-page evidence only
         if: always()
