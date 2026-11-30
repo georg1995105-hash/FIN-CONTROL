@@ -84,7 +84,7 @@ async function main() {
         const plans=await page.locator('#plan-cards .plan-card').evaluateAll(entries=>entries.map(e=>({title:e.querySelector('h3').textContent.trim(),price:e.querySelector('.plan-price').textContent.trim()})));
         assert.deepEqual(plans.map(p=>p.title),viewport.plans.map(p=>p.title));
         assert.ok(plans.every((p,i)=>p.price!==viewport.plans[i].price),'Period selection did not update native public pricing');
-        await page.screenshot({path:path.join(out,`${width}-${theme}-plans.png`)});
+        await page.locator('#plans').screenshot({path:path.join(out,`${width}-${theme}-plans.png`),animations:'disabled'});
         for(const {name,response} of assets){
           const bytes=await response.body();const digest=createHash('sha256').update(bytes).digest('hex');
           if(proof.static_sha256[name])assert.equal(proof.static_sha256[name],digest,'Public assets changed during browser observation');
