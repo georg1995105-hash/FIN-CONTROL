@@ -27,11 +27,17 @@ internal data class PendingRequest(
 }
 
 /** Text and conversation identity live in the same encrypted record as the outbox. */
-internal data class DevelopmentDraft(val text:String="",val profile:String?=null,val paths:List<String> = emptyList()) {
+internal data class DevelopmentDraft(val text:String="",val profile:String?=null,val paths:List<String> = emptyList(),
+    val scopeChosen:Boolean=paths.isNotEmpty()) {
     init {
         require(developmentInputFits(text) && (profile==null || profile.length in 1..200) && paths.size<=30 &&
             paths.distinct().size==paths.size && paths.all{it.length in 1..280 && !it.startsWith('/') && ".." !in it})
     }
+}
+/** A changed registry can prune an explicit choice; it must never replace it. */
+internal fun DevelopmentDraft.withRegisteredPaths(available:List<String>,limit:Int):DevelopmentDraft {
+    require(limit in 1..30)
+    return copy(paths=(if(scopeChosen)paths.filter{it in available} else available).take(limit),scopeChosen=true)
 }
 internal data class DraftTexts(val task:String="",val chat:String="",val taskKind:String?=null,
     val taskModel:String?=null,val chatModel:String?=null,
@@ -138,7 +144,7 @@ private fun ComposerState.json()=JSONObject().put("task",texts.task).put("chat",
     .put("parent",parentId?:JSONObject.NULL).put("pending",pendingId?:JSONObject.NULL)
     .put("codexHandoff",texts.codexHandoff).put("development",JSONObject().apply {
         texts.development.forEach{(id,draft)->put(id,JSONObject().put("text",draft.text)
-            .put("profile",draft.profile?:JSONObject.NULL).put("paths",JSONArray(draft.paths)))}
+            .put("profile",draft.profile?:JSONObject.NULL).put("paths",JSONArray(draft.paths)).put("scopeChosen",draft.scopeChosen))}
     })
     .put("quickEditor",texts.quickEditor.json())
     .put("navigation",texts.navigation)
@@ -146,7 +152,8 @@ private fun JSONObject.developmentDrafts():Map<String,DevelopmentDraft> {
     val data=optJSONObject("development")?:return emptyMap()
     require(data.length()<=12)
     return data.keys().asSequence().associateWith{id->data.getJSONObject(id).let {
-        DevelopmentDraft(it.getString("text"),it.optional("profile"),it.getJSONArray("paths").strings())
+        val chosen=if(it.has("scopeChosen"))it.get("scopeChosen").also{value->require(value is Boolean)} as Boolean else true
+        DevelopmentDraft(it.getString("text"),it.optional("profile"),it.getJSONArray("paths").strings(),chosen)
     }}
 }
 private fun JSONObject.composer()=ComposerState(DraftTexts(getString("task"),getString("chat"),optional("taskKind"),optional("taskModel"),optional("chatModel"),developmentDrafts(),optString("codexHandoff"),optJSONObject("quickEditor")?.quickEditor()?:QuickEditorDraft(),optString("navigation")),optional("parent"),optional("pending")).also{

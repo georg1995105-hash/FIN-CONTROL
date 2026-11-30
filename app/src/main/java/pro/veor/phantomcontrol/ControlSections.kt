@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 
@@ -217,6 +218,7 @@ import androidx.compose.ui.unit.dp
 @Composable internal fun ChatScreen(state: ControlState, modifier: Modifier,
     onHistory: () -> Unit, onCodex: () -> Unit, onDiagnosis: () -> Unit) {
     val snapshot=state.snapshot
+    val keyboardOpen=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val profiles=snapshot?.capabilities?.firstOrNull{it.kind=="chat"}?.models.orEmpty()
     val model=state.composerInput.modelFor("chat",profiles)
     val editable=!state.busy && !state.storageDamaged && !state.cacheLocked
@@ -245,15 +247,17 @@ import androidx.compose.ui.unit.dp
     }
     Column(modifier.fillMaxSize().imePadding().padding(horizontal=16.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        FlowRow(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(0.dp),
-            horizontalArrangement=Arrangement.SpaceBetween) {
-            TextButton(onClick=onHistory) { Text("История") }
-            TextButton(onClick={state.openHistory("chat")},enabled=editable) { Text("Вся история") }
-            TextButton(onClick={lastAttempt=null;state.selectConversation(null)},enabled=editable && state.pendingChat==null) { Text("Новый диалог") }
+        if(!keyboardOpen) {
+            FlowRow(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(0.dp),
+                horizontalArrangement=Arrangement.SpaceBetween) {
+                TextButton(onClick=onHistory) { Text("История") }
+                TextButton(onClick={state.openHistory("chat")},enabled=editable) { Text("Вся история") }
+                TextButton(onClick={lastAttempt=null;state.selectConversation(null)},enabled=editable && state.pendingChat==null) { Text("Новый диалог") }
+            }
+            Text("Чат",style=MaterialTheme.typography.headlineMedium)
+            Text(if(model?.startsWith("codex:")==true) "Codex · разговорный режим" else "Исполнитель: "+(model ?: "не получен"),
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("Чат",style=MaterialTheme.typography.headlineMedium)
-        Text(if(model?.startsWith("codex:")==true) "Codex · разговорный режим" else "Исполнитель: "+(model ?: "не получен"),
-            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         if(state.stale) Text("Нет актуальных данных сервера",style=MaterialTheme.typography.labelMedium)
         state.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         Text(if(state.chatParent==null) "Без предыдущего контекста" else "Продолжение: "+state.chatParent!!.title,
@@ -262,7 +266,7 @@ import androidx.compose.ui.unit.dp
             codexQuotaDeferred(model,snapshot.codexUsage,state.stale,System.currentTimeMillis()/1000)
         if(deferred) Text(if(!state.stale && snapshot?.codexUsage?.ordinaryUsageAllowed==false)
             "Квота Codex приостановлена" else "Квота Codex не подтверждена",style=MaterialTheme.typography.labelMedium)
-        if(deferred) Text(if(profiles.any{!it.startsWith("codex:")})
+        if(deferred && !keyboardOpen) Text(if(profiles.any{!it.startsWith("codex:")})
             "Можно выбрать другого подключённого исполнителя." else "Другой исполнитель чата не подключён.",
             style=MaterialTheme.typography.bodySmall)
         if(model?.startsWith("gpt-")==true) Text("Отдельный API: возможна отдельная оплата.",

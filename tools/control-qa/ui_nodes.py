@@ -5,7 +5,7 @@ import re
 def keyboard_input_visible(raw):
     """An IME window can be shown while the actual input view is suppressed."""
     text=raw.decode(errors='replace') if isinstance(raw,bytes) else raw
-    return all(re.search(r'^\s*'+name+r'=true\s*$',text,re.M) is not None
+    return all(re.search(r'^\s*'+name+r'=true(?:\s|$)',text,re.M) is not None
                for name in ('mInputShown','mIsInputViewShown'))
 
 

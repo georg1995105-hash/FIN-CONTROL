@@ -40,6 +40,7 @@ class ControlApi private constructor(origin: String, internal val token: String?
             c.setRequestProperty("X-Phantom-Long-Inputs", "1")
             c.setRequestProperty("X-Phantom-Long-Development", "1")
             c.setRequestProperty("X-Phantom-Development-Cancel", "1")
+            if(path=="/v1/projects/development")c.setRequestProperty("X-Phantom-Development-Sources","1")
             if (path.startsWith("/v1/actions")) c.setRequestProperty("X-Phantom-Quick-Steps", quickVersion.toString())
             require((path == "/v1/session") == (token == null))
             if (token != null) c.setRequestProperty("Authorization", "Bearer " + token)

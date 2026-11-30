@@ -155,11 +155,15 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
     var selectedPaths by rememberSaveable(project.id) {
         mutableStateOf<List<String>>(saved.paths)
     }
+    var fileSearch by rememberSaveable(project.id) { mutableStateOf("") }
     var advanced by rememberSaveable(project.id) { mutableStateOf(false) }
     var profile by rememberSaveable(project.id) { mutableStateOf(saved.profile.orEmpty()) }
-    LaunchedEffect(registered?.base,limits.sourcePaths) {
-        val available=registered?.paths.orEmpty()
-        selectedPaths=selectedPaths.filter { it in available }.ifEmpty { available.take(limits.sourcePaths) }
+    LaunchedEffect(registered?.base,registered?.paths,limits.sourcePaths,state.busy) {
+        if(registered==null || state.busy)return@LaunchedEffect
+        val chosen=saved.copy(text=request,profile=profile.takeIf{it.isNotBlank()})
+            .withRegisteredPaths(registered.paths,limits.sourcePaths)
+        selectedPaths=chosen.paths
+        if(chosen!=saved)state.editDevelopmentDraft(project.id,chosen)
     }
     LaunchedEffect(profiles) {
         if (profile.isBlank()) profile=profiles.firstOrNull().orEmpty()
@@ -176,7 +180,7 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
         } else if (registered.base == null) {
             Text("Исполнитель зарегистрирован, но актуальная база проекта недоступна.")
         } else {
-            OutlinedTextField(request, { if (developmentInputFits(it)) { request = it; state.editDevelopmentDraft(project.id,DevelopmentDraft(it,profile,selectedPaths)) } }, Modifier.fillMaxWidth(),
+            OutlinedTextField(request, { if (developmentInputFits(it)) { request = it; state.editDevelopmentDraft(project.id,DevelopmentDraft(it,profile,selectedPaths,scopeChosen=true)) } }, Modifier.fillMaxWidth(),
                 label = { Text("Что необходимо разработать или исправить") }, minLines = 3, maxLines = 5,
                 isError = !developmentInputFits(request,limits.requestChars),
                 supportingText = if(!developmentInputFits(request,limits.requestChars)) ({
@@ -184,25 +188,33 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
                 }) else null)
             ChatTextFile(canRequest,request) { imported ->
                 request=imported
-                state.editDevelopmentDraft(project.id,DevelopmentDraft(imported,profile,selectedPaths))
+                state.editDevelopmentDraft(project.id,DevelopmentDraft(imported,profile,selectedPaths,scopeChosen=true))
             }
             ProfilePicker(profiles,profile,canRequest && profiles.isNotEmpty()) { choice ->
                 profile=choice
-                state.editDevelopmentDraft(project.id,DevelopmentDraft(request,choice,selectedPaths))
+                state.editDevelopmentDraft(project.id,DevelopmentDraft(request,choice,selectedPaths,scopeChosen=true))
             }
             TextButton(onClick = { advanced = !advanced }, enabled = canRequest) {
                 Text(if (advanced) "Скрыть файлы" else "Область изменений")
             }
             if (advanced) {
-                Text("Разрешённые файлы", style = MaterialTheme.typography.labelMedium)
-                registered.paths.forEach { path ->
+                Text("Разрешённые файлы · выбрано ${selectedPaths.size} из ${limits.sourcePaths}",
+                    style=MaterialTheme.typography.labelMedium)
+                if(registered.totalPaths>registered.paths.size)Text(
+                    "Сервер показал ${registered.paths.size} из ${registered.totalPaths} файлов. Нужен расширенный каталог.",
+                    style=MaterialTheme.typography.bodySmall)
+                OutlinedTextField(fileSearch,{fileSearch=it},Modifier.fillMaxWidth(),
+                    label={Text("Найти файл по пути")},singleLine=true,enabled=canRequest)
+                val matches=registered.paths.filter{it.contains(fileSearch.trim(),ignoreCase=true)}
+                if(matches.isEmpty())Text("Файлы не найдены.")
+                matches.forEach { path ->
                     val selected = path in selectedPaths
                     FilterChip(selected = selected,
                         onClick = {
                             selectedPaths = if (selected) selectedPaths - path
                                 else if (selectedPaths.size < limits.sourcePaths) selectedPaths + path else selectedPaths
-                            state.editDevelopmentDraft(project.id,DevelopmentDraft(request,profile,selectedPaths))
-                        }, label = { Text(path.substringAfterLast('/')) }, enabled = canRequest)
+                            state.editDevelopmentDraft(project.id,DevelopmentDraft(request,profile,selectedPaths,scopeChosen=true))
+                        }, label = { Text(path) }, enabled = canRequest && (selected || selectedPaths.size<limits.sourcePaths))
                 }
             }
             if (state.developmentNeedsReview) {

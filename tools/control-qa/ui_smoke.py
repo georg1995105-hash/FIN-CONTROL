@@ -202,19 +202,31 @@ def verify_chat_keyboard():
         time.sleep(.3)
     assert not keyboard_visible(), 'Android keyboard did not close after Back'
 
+def open_development_files():
+    for attempt in range(6):
+        root=dump()
+        if find_node(root,'Скрыть файлы',actionable=True) is not None:return
+        if find_node(root,'Область изменений',actionable=True) is not None:
+            tap('Область изменений')
+            return
+        if attempt<5:swipe_up()
+    raise AssertionError('Development file chooser was not reachable')
+
+
 def verify_poll_layout():
     tap('Главная')
     anchor='Состояние CONTROL'
     node(anchor)
     before=find_node(dump(),anchor).get('bounds')
-    started,released=threading.Event(),threading.Event()
+    started,released,finished=threading.Event(),threading.Event(),threading.Event()
     with server.lock:
         request_count=len(server.requests)
-        server.status_hold=(started,released)
+        server.status_hold=(started,released,finished)
     try:
         assert started.wait(25), 'Foreground status polling did not start'
         during=find_node(dump(),anchor).get('bounds')
         screenshot('46-home-during-status-poll')
+        assert not finished.is_set(), 'Status response was no longer held during layout inspection'
         assert during==before, f'Background poll moved visible content: {before} -> {during}'
     finally:
         with server.lock:server.status_hold=None
@@ -863,6 +875,26 @@ try:
     if keyboard_visible():adb('shell','input','keyevent','4')
     screenshot('38-development-legacy-limit')
     with server.lock:assert len(server.development_requests)==1
+    # Search a path beyond the old30-entry catalog, without another admission.
+    with server.lock:server.large_source_catalog=True
+    node_scrolling('Обновить ход разработки',reverse=True,enabled=True);tap('Обновить ход разработки')
+    open_development_files()
+    node_scrolling('Найти файл по пути',enabled=True);enter('Найти файл по пути','nested/file36.kt')
+    node_scrolling('src/nested/file36.kt',enabled=True);tap('src/nested/file36.kt')
+    assert selected_destination(dump(),'src/nested/file36.kt'), 'Selected registered tail path was lost'
+    screenshot('47-development-large-catalog-search')
+    time.sleep(1)
+    adb('shell','am','force-stop',PKG);start()
+    node_scrolling('Тестовый проект',reverse=True,enabled=True);tap('Тестовый проект')
+    open_development_files()
+    node_scrolling('Найти файл по пути',enabled=True);enter('Найти файл по пути','nested/file36.kt')
+    node_scrolling('src/nested/file36.kt',enabled=True)
+    assert selected_destination(dump(),'src/nested/file36.kt'), 'Cold restart lost the registered file selection'
+    node_scrolling('Скрыть файлы',reverse=True,enabled=True);tap('Скрыть файлы')
+    with server.lock:
+        assert len(server.development_requests)==1
+        server.large_source_catalog=False
+    node_scrolling('Обновить ход разработки',reverse=True,enabled=True);tap('Обновить ход разработки')
     # A separate synthetic queued job tests real native cancel and cold restore.
     # The earlier long request and its exact single admission remain intact.
     with server.lock:

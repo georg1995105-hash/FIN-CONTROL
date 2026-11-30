@@ -9,7 +9,8 @@ internal fun developmentInputFits(text:String,limit:Int=MAX_DEVELOPMENT_INPUT_CH
 internal fun developmentInputLimit(features:Set<String>)=
     if("development_long_inputs_v1" in features)MAX_DEVELOPMENT_INPUT_CHARS else 4000
 
-internal data class DevelopmentProject(val id: String, val base: String?, val paths: List<String>)
+internal data class DevelopmentProject(val id: String, val base: String?, val paths: List<String>,
+    val totalPaths:Int=paths.size)
 internal data class DevelopmentLimits(val requestChars: Int = 900, val sourcePaths: Int = 6)
 internal data class DevelopmentCatalog(val projects: List<DevelopmentProject>,
     val limits: DevelopmentLimits = DevelopmentLimits())
@@ -48,6 +49,11 @@ private fun JSONObject.developmentCancelRequested():Boolean {
 
 internal fun JSONObject.readDevelopmentCatalog(instance: String): DevelopmentCatalog {
     require(getString("instance_id") == instance)
+    val scope=optJSONObject("scope_limits")
+    val catalogLimit=if(scope==null)30 else {
+        require(scope.getInt("version")==1 && scope.getInt("catalog_paths")==128)
+        128
+    }
     val rows = getJSONArray("projects")
     require(rows.length() in 1..12)
     val extended=optJSONObject("extended_limits")
@@ -65,10 +71,14 @@ internal fun JSONObject.readDevelopmentCatalog(instance: String): DevelopmentCat
         val base = if (item.isNull("base")) null else item.getString("base")
         val files = item.getJSONArray("paths")
         require(devProjectId.matches(id) && (base == null || devSha.matches(base)) &&
-            files.length() in 1..30)
-        DevelopmentProject(id, base, List(files.length()) { n ->
+            files.length() in 1..catalogLimit)
+        val paths=List(files.length()) { n ->
             files.getString(n).also { require(it.length in 1..280 && ".." !in it && !it.startsWith('/')) }
-        })
+        }
+        require(paths.distinct().size==paths.size)
+        val total=if(item.has("paths_total"))item.getInt("paths_total") else paths.size
+        require(total in paths.size..128 && (scope==null || total==paths.size))
+        DevelopmentProject(id,base,paths,total)
     }.also { require(it.distinctBy(DevelopmentProject::id).size == it.size) },limits)
 }
 

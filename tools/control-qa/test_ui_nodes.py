@@ -8,6 +8,9 @@ class UiNodesTests(unittest.TestCase):
         self.assertFalse(keyboard_input_visible(b'  mInputShown=false\n  mIsInputViewShown=true\n'))
         self.assertFalse(keyboard_input_visible(b'History: mInputShown=true\nHistory: mIsInputViewShown=true\n'))
         self.assertTrue(keyboard_input_visible(b'  mInputShown=true\n  mIsInputViewShown=true\n'))
+        self.assertTrue(keyboard_input_visible(b'  mInputShown=true\n  mIsInputViewShown=true mStatusIcon=0\n'))
+        self.assertFalse(keyboard_input_visible(b'  mInputShown=trueish\n  mIsInputViewShown=true mStatusIcon=0\n'))
+        self.assertFalse(keyboard_input_visible(b'History: mInputShown=true\nHistory: mIsInputViewShown=true mStatusIcon=0\n'))
     def test_navigation_selection_uses_ancestor_without_tapping(self):
         root=ET.fromstring('<hierarchy><node selected="true"><node text="Главная" selected="false"/></node><node text="Меню" selected="false"/></hierarchy>')
         self.assertTrue(selected_destination(root,'Главная'))

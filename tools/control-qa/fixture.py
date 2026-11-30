@@ -89,6 +89,7 @@ class Fixture(ThreadingHTTPServer):
         self.development_enabled=False;self.development_extended=True;self.development_jobs={};self.development_requests={};self.development_cancels=[];self.development_ci_stops=[]
         self.codex_allowed=False;self.long_inputs_enabled=False;self.requests=[];self.builtins_enabled=False
         self.status_hold=None
+        self.large_source_catalog=False
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
@@ -156,7 +157,8 @@ class Handler(BaseHTTPRequestHandler):
             hold=self.server.status_hold if self.path=='/v1/status' and self.server.online and self.authorized() else None
         if hold is not None:
             hold[0].set()
-            hold[1].wait(18)
+            hold[1].wait(12)
+            hold[2].set()
         with self.server.lock:
             if not self.server.online:return self.respond(503,{})
             if not self.authorized():return self.respond(401,{'error':'Unauthorized'})
@@ -187,11 +189,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/v1/projects':
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/projects/development' and self.server.development_enabled:
+                paths=['src/file'+str(n)+'.kt' for n in range(7)]
+                if self.server.large_source_catalog:paths+=['src/nested/file'+str(n)+'.kt' for n in range(7,40)]
+                scope=self.headers.get('X-Phantom-Development-Sources')=='1'
                 return self.respond(200,{'instance_id':self.server.instance_id,
                     'limits':{'version':2,'request_chars':4000,'source_paths':30,'prompt_bytes':131072},
+                    **({'scope_limits':{'version':1,'catalog_paths':128}} if scope else {}),
                     **({'extended_limits':{'version':3,'request_chars':16384,'request_wire_bytes':32768,
                          'source_paths':30,'prompt_bytes':131072}} if self.server.development_extended else {}),
-                    'projects':[{'id':'fixture','base':'a'*40,'paths':['src/file'+str(n)+'.kt' for n in range(7)]}]})
+                    'projects':[{'id':'fixture','base':'a'*40,'paths':paths if scope else paths[:30],'paths_total':len(paths)}]})
             if self.path=='/v1/projects/development/jobs' and self.server.development_enabled:
                 return self.respond(200,{'instance_id':self.server.instance_id,
                     'jobs':list(self.server.development_jobs.values())})
