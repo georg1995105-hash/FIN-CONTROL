@@ -37,7 +37,7 @@ internal fun JSONObject.readDialogMessages(before:String?):DialogMessages {
         Task(dialogId(it.getString("id")),it.getString("kind"),it.getString("state"),it.getString("title"),
             it.getString("result"),if(it.isNull("parent_id"))null else dialogId(it.getString("parent_id")),it.getString("model"))
     } }
-    require(tasks.distinctBy{it.id}.size==tasks.size && tasks.all {it.kind=="chat" && it.state in taskStates})
+    require(tasks.distinctBy{it.id}.size==tasks.size && tasks.all {it.kind=="chat" && taskTitleFits(it.kind,it.title) && it.result.length<=MAX_CHAT_ANSWER_CHARS && it.state in taskStates})
     val next=if(isNull("next_before"))null else dialogId(getString("next_before"))
     val more=getBoolean("has_more");require(more==(next!=null) && (next==null || tasks.lastOrNull()?.id==next))
     return DialogMessages(root,before,tasks,next,more)

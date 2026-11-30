@@ -40,7 +40,7 @@ internal fun JSONObject.readWorkSnapshot(instance:String):WorkSnapshot {
         val origin=row.getString("origin")
         require(UUID.fromString(id).toString()==id && row.getString("journal_instance")==instance &&
             kind in setOf("diagnose","chat","development","quick_action") && origin in setOf("owner","autopilot") &&
-            title.length in 1..4000 && state in setOf("queued","running","paused","prepared","succeeded","failed","needs_review","cancelled") &&
+            taskTitleFits(kind,title) && state in setOf("queued","running","paused","prepared","succeeded","failed","needs_review","cancelled") &&
             phase in setOf("queued","running","paused","prepared","succeeded","failed","needs_review","cancelled","draft_pr","waiting","passed","unknown"))
         val updated=if(row.isNull("updated_at")) null else row.getDouble("updated_at").also { require(it.isFinite() && it>=0) }
         val profile=if(row.isNull("profile")) null else row.getString("profile").also {require(it.length in 1..200)}

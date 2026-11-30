@@ -36,6 +36,7 @@ class ControlApi private constructor(origin: String, internal val token: String?
             c.useCaches = false
             c.setRequestProperty("Accept", "application/json")
             c.setRequestProperty("X-Phantom-Long-Answers", "1")
+            c.setRequestProperty("X-Phantom-Long-Inputs", "1")
             if (path.startsWith("/v1/actions")) c.setRequestProperty("X-Phantom-Quick-Steps", quickVersion.toString())
             require((path == "/v1/session") == (token == null))
             if (token != null) c.setRequestProperty("Authorization", "Bearer " + token)

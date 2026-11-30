@@ -76,7 +76,7 @@ class Fixture(ThreadingHTTPServer):
         self.prefix=prefix
         self.dialogs_enabled=False;self.dialog_meta={};self.dialog_changes={};self.dialog_change_ids=[];self.fail_dialog_ack_once=False
         self.work_enabled=False;self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
-        self.codex_allowed=False
+        self.codex_allowed=False;self.long_inputs_enabled=False
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
@@ -155,6 +155,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
             if self.path=='/v1/status':
                 status={'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]}
+                if self.server.long_inputs_enabled:status['features'].append('long_inputs_v1')
                 if self.server.autopilot_feature:
                     status['features'].append('autopilot_v1');status['automation']=self.server.automation()
                     status['autopilot']='enabled' if self.server.autopilot_enabled else 'disabled'

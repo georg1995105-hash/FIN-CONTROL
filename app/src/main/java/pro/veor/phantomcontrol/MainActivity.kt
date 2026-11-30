@@ -218,7 +218,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     fun stopPolling(){polling?.cancel();polling=null;persistDrafts(true)}
     fun editDraft(isChat:Boolean,text:String,kind:String,model:String?){
-        if(busy||storageDamaged||cacheLocked||composerJournal==null||text.length>4000)return
+        if(busy||storageDamaged||cacheLocked||composerJournal==null||(if(isChat)!chatInputFits(text) else text.length>4000))return
         val changed=if(isChat)composerInput.copy(chat=text) else composerInput.copy(task=text)
         composerInput=if(model!=null&&model.length in 1..200&&kind.length in 1..200)changed.withChoice(kind,model) else changed
         persistDrafts()
@@ -374,7 +374,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     fun submit(selectedKind:String,selectedModel:String){
         val isChat=selectedKind=="chat";val message=if(isChat)chatDraft else draft
-        if(busy||message.isBlank()||message.length>4000||(isChat&&pendingChat!=null)||!canQueue(selectedKind,selectedModel))return
+        if(busy||message.isBlank()||(if(isChat)!chatInputFits(message,chatInputLimit(snapshot?.features.orEmpty())) else message.length>4000)||(isChat&&pendingChat!=null)||!canQueue(selectedKind,selectedModel))return
         val parent=if(isChat&&snapshot?.features?.contains("chat_parent")==true)chatParent?.id else null
         val id=UUID.randomUUID().toString()
         runWork{

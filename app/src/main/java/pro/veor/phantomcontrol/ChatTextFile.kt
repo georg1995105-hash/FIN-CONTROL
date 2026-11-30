@@ -15,7 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val draftLimit = 4000
+private const val draftLimit = MAX_CHAT_INPUT_CHARS
 private const val byteLimit = 4 * draftLimit
 
 internal fun readChatText(input: InputStream): String {
@@ -29,14 +29,14 @@ internal fun readChatText(input: InputStream): String {
     require(size <= byteLimit)
     val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(buffer, 0, size)).toString()
         .removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
-    require(text.isNotBlank() && text.length <= draftLimit)
+    require(text.isNotBlank() && chatInputFits(text))
     require(text.none { it != '\n' && it != '\t' && it.isISOControl() })
     return text
 }
 
 internal fun appendChatText(draft: String, text: String): String? =
-    if (draft.isBlank()) text.takeIf { it.length <= draftLimit }
-    else (draft + "\n\n" + text).takeIf { it.length <= draftLimit }
+    if (draft.isBlank()) text.takeIf { chatInputFits(it) }
+    else (draft + "\n\n" + text).takeIf { chatInputFits(it) }
 
 @Composable
 internal fun ChatTextFile(enabled: Boolean, draft: String, onImport: (String) -> Unit) {
@@ -60,7 +60,7 @@ internal fun ChatTextFile(enabled: Boolean, draft: String, onImport: (String) ->
                 if (canImport) {
                     val combined = appendChatText(currentDraft, text)
                     if (combined != null) importDraft(combined)
-                    else error = "Текст вместе с черновиком превышает 4000 символов."
+                    else error = "Текст вместе с черновиком превышает лимит сообщения (16 384 символа, 32 КиБ)."
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

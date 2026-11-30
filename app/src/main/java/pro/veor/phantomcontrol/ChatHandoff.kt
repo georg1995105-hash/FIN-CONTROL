@@ -17,16 +17,18 @@ internal fun chatHandoffText(draft: String, previousQuestion: String?, previousA
 }
 
 
-internal data class DevelopmentHandoff(val text:String,val reduced:Boolean=false,val draftOnly:Boolean=false)
+internal data class DevelopmentHandoff(val text:String,val reduced:Boolean=false,val draftOnly:Boolean=false,val draftExcerpt:Boolean=false)
 internal fun prepareDevelopmentHandoff(draft:String,question:String?,answer:String?):DevelopmentHandoff {
     val complete=chatHandoffText(draft,question,answer,true)
     if(complete.length<=4000)return DevelopmentHandoff(complete)
     // Preserve the owner's entire draft. The label explicitly says draft only.
-    if(draft.isNotBlank())return DevelopmentHandoff(draft,true,true)
+    if(draft.isNotBlank() && draft.length<=4000)return DevelopmentHandoff(draft,true,true)
     fun prefix(value:String?,limit:Int):String {
         val cut=value.orEmpty().take(limit)
         return if(cut.lastOrNull()?.isHighSurrogate()==true)cut.dropLast(1) else cut
     }
+    if(draft.isNotBlank())return DevelopmentHandoff(prefix(draft,3900)+
+        "\n[Выдержка из поручения. Полный черновик сохранён в чате.]",true,false,true)
     val excerpt=chatHandoffText("",prefix(question,1900),prefix(answer,1800),true)+
         "\n[Контекст сокращён для поручения. Полный ответ сохранён в чате.]"
     return DevelopmentHandoff(excerpt,true,false)

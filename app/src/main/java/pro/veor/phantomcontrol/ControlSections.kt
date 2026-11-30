@@ -225,6 +225,8 @@ import androidx.compose.ui.unit.dp
     LaunchedEffect(state.chatDraft) {
         if(editor.text!=state.chatDraft) editor=TextFieldValue(state.chatDraft)
     }
+    val inputLimit=chatInputLimit(snapshot?.features.orEmpty())
+    val inputFits=chatInputFits(state.chatDraft,inputLimit)
     val developmentHandoff=prepareDevelopmentHandoff(state.chatDraft,state.chatParent?.title,state.chatParent?.result)
     val known=(snapshot?.tasks.orEmpty()+state.historyPages.flatMap{it.tasks}+state.dialogMessages.flatMap{it.tasks}).distinctBy{it.id}.associateBy{it.id}
     var lastAttempt by rememberSaveable { mutableStateOf<String?>(null) }
@@ -278,13 +280,14 @@ import androidx.compose.ui.unit.dp
             Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 ProfilePicker(quotaAwareProfiles(profiles,deferred),model,editable) { state.chooseExecutor("chat",it) }
                 OutlinedTextField(editor,{
-                    if(it.text.length<=4000) { editor=it;state.editDraft(true,it.text,"chat",model) }
-                },Modifier.fillMaxWidth(),label={Text("Сообщение")},minLines=1,maxLines=4,enabled=editable)
+                    if(chatInputFits(it.text)) { editor=it;state.editDraft(true,it.text,"chat",model) }
+                },Modifier.fillMaxWidth(),label={Text("Сообщение")},minLines=1,maxLines=4,enabled=editable,isError=!inputFits,
+                    supportingText=if(!inputFits)({Text("Этот сервер принимает до "+inputLimit+" символов и 32 КиБ в сообщении. Полный черновик сохранён.")}) else null)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.SpaceBetween) {
                     ChatTextFile(editable,state.chatDraft) { state.editDraft(true,it,"chat",model) }
                     Button(onClick={model?.let{state.submit("chat",it)}},enabled=editable && model!=null &&
-                        state.chatDraft.isNotBlank() && state.pendingChat==null && state.canQueue("chat",model)) {
+                        inputFits && state.chatDraft.isNotBlank() && state.pendingChat==null && state.canQueue("chat",model)) {
                         Text(if(state.stale || !state.connected) "Сохранить поручение" else if(deferred) "Сохранить в очередь" else "Отправить")
                     }
                 }
@@ -298,7 +301,7 @@ import androidx.compose.ui.unit.dp
                 val handoff=developmentHandoff.text
                 if(handoff.length<=4000) { state.handoffToDevelopment(handoff);onCodex() }
             },enabled=editable && developmentHandoff.text.length in 1..4000) {
-                Text(if(!developmentHandoff.reduced)"Передать в Codex" else if(developmentHandoff.draftOnly)"Передать черновик в Codex" else "Передать выдержку в Codex")
+                Text(if(!developmentHandoff.reduced)"Передать в Codex" else if(developmentHandoff.draftExcerpt)"Передать выдержку черновика в Codex" else if(developmentHandoff.draftOnly)"Передать черновик в Codex" else "Передать выдержку в Codex")
             }
             TextButton(onClick={state.chooseExecutor("diagnose","local-readonly");onDiagnosis()},enabled=editable &&
                 snapshot?.capabilities?.any{it.kind=="diagnose" && "local-readonly" in it.models}==true) {

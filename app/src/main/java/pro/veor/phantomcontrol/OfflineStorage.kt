@@ -38,7 +38,7 @@ internal data class DraftTexts(val task:String="",val chat:String="",val taskKin
     val development:Map<String,DevelopmentDraft> = emptyMap(),val codexHandoff:String="",val quickEditor:QuickEditorDraft=QuickEditorDraft(),
     val navigation:String="") {
     init {
-        require(task.length<=4000&&chat.length<=4000)
+        require(task.length<=4000&&chatInputFits(chat))
         require(listOfNotNull(taskKind,taskModel,chatModel).all{it.length in 1..200})
         require(development.size<=12 && development.keys.all{Regex("[a-z][a-z0-9-]{0,39}").matches(it)} && codexHandoff.length<=4000)
         require(navigation.length<=512)
@@ -106,6 +106,7 @@ internal object OfflinePolicy {
         }
     }
     fun maySend(p:PendingRequest,s:Snapshot)=durable(s)&&p.kind in setOf("chat","diagnose")&&
+        (p.kind!="chat"||chatInputFits(p.title,chatInputLimit(s.features)))&&
         s.capabilities.any{it.kind==p.kind&&p.model in it.models}
 }
 
@@ -129,7 +130,7 @@ private fun PendingRequest.json()=JSONObject().put("id",id).put("kind",kind).put
     .put("attempted",attempted).put("ack",acknowledged).put("blocked",blocked)
 private fun JSONObject.pending()=PendingRequest(getString("id"),getString("kind"),getString("model"),getString("title"),optional("parent"),
     getBoolean("attempted"),getBoolean("ack"),getBoolean("blocked")).also{
-    require(UUID.fromString(it.id).toString()==it.id&&it.title.length in 1..4000&&it.kind in setOf("chat","diagnose"))
+    require(UUID.fromString(it.id).toString()==it.id&&taskTitleFits(it.kind,it.title)&&it.kind in setOf("chat","diagnose"))
     require(!it.acknowledged||it.attempted)
 }
 private fun ComposerState.json()=JSONObject().put("task",texts.task).put("chat",texts.chat)
@@ -226,7 +227,8 @@ internal class OfflineStore(context:Context) {
     private val file=AtomicFile(File(context.noBackupFilesDir,"control-state.v1"))
     private val alias="phantom-control-offline-v1"
     private val aad="pro.veor.phantomcontrol/state/v1".toByteArray(Charsets.UTF_8)
-    private val limit=8*1024*1024
+    // 120 bounded snapshot records plus six bounded cached pages and durable intents.
+    private val limit=16*1024*1024
     private fun keys()=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
     private fun key(create:Boolean):SecretKey {
         val existing=keys().getKey(alias,null)

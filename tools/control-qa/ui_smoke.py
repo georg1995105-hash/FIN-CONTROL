@@ -109,7 +109,7 @@ def wait_editor(value=None,limit=15):
 def enter(label,value):
     tap(label)
     wait_editor()
-    adb('shell','input','text',value)
+    adb('shell','input','text',value,timeout=90 if len(value)>4000 else 25)
     # Verify the real editor, not another text label or a disabled button's child.
     if label!='Одноразовый код':wait_editor(value)
     info=adb('shell','dumpsys','input_method').decode(errors='replace')
@@ -692,6 +692,25 @@ try:
     screenshot('31-autopilot-offline-journal')
     with server.lock:server.online=True
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    # A larger composer draft survives process death before one synthetic submission.
+    with server.lock:server.long_inputs_enabled=True
+    tap('Обновить');tap('Чат')
+    if find_node(dump(),'Диалоги') is not None:tap('Чат')
+    node_scrolling('Новый диалог',reverse=True,enabled=True);tap('Новый диалог')
+    large_draft='qa_large_input_'+('x'*7000)
+    node_scrolling('Сообщение',enabled=True);enter('Сообщение',large_draft)
+    node('Черновик сохранён')
+    adb('shell','am','force-stop',PKG);start()
+    node('Черновик сохранён')
+    node_scrolling('Сообщение',enabled=True);tap('Сообщение');wait_editor(large_draft)
+    if keyboard_visible():adb('shell','input','keyevent','4')
+    node_scrolling('Отправить',enabled=True);tap('Отправить')
+    large_task=wait_task(large_draft)
+    with server.lock:
+        assert server.tasks[large_task['id']]['title']==large_draft
+        assert len([t for t in server.tasks.values() if t['title']==large_draft])==1
+    node('Новый диалог',55,enabled=True)
+    screenshot('32-large-input-preserved')
     # A complete long answer must survive actual Compose rendering and cold cache.
     tap('Чат')
     if find_node(dump(),'Диалоги') is not None:tap('Чат')

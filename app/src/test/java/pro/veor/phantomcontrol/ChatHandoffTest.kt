@@ -15,6 +15,12 @@ class ChatHandoffTest {
         assertTrue(chatHandoffText("", "question", "a".repeat(12000), true).length>12000)
     }
 
+    @Test fun longOwnerDraftIsExplicitlyExcerptedForBoundedDevelopmentWithoutLosingOriginal() {
+        val draft="я".repeat(14000)
+        val value=prepareDevelopmentHandoff(draft,null,null)
+        assertTrue(value.draftExcerpt);assertTrue(value.text.length<=4000)
+        assertTrue(value.text.contains("Выдержка из поручения"));assertEquals(14000,draft.length)
+    }
     @Test fun draftOnlyByDefault() {
         assertEquals("new", chatHandoffText("new", "old", "answer", false))
         assertEquals("", chatHandoffText("", "old", "answer", false))
