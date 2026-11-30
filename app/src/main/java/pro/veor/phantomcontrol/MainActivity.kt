@@ -557,9 +557,10 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             .apply()
     }
     fun runQuickAction(actionId:String) {
-        if(busy||!connected||stale||quickCatalog?.actions?.none{it.id==actionId}!=false)return
+        if(busy||!connected||stale||quickCatalog?.allDefinitions()?.none{it.id==actionId}!=false)return
         runWork {
-            val action=quickCatalog?.actions?.single{it.id==actionId}?:return@runWork
+            val action=quickCatalog?.allDefinitions()?.single{it.id==actionId}?:return@runWork
+            if(!canRunQuickAction(action))return@runWork
             quickResult=repository.quickRun(actionId,if((quickCatalog?.version?:2)>=3)action.revision else null)
             try { quickHistory=repository.quickHistory() }
             catch(e:CancellationException) { throw e }
@@ -571,7 +572,8 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     fun canRunQuickAction(action:QuickDefinition):Boolean {
         val catalog=quickCatalog?:return false
         val profile=action.settings?.profile
-        return action.steps.all{it in catalog.available} &&
+        return action.steps.isNotEmpty() && catalog.builtins.firstOrNull{it.id==action.id}?.available!=false &&
+            action.steps.all{it in catalog.available} &&
             (action.settings?.mode=="no_ai" || profile==null || profile in catalog.analysisProfiles) &&
             quickHistory.none{it.actionId==action.id && it.state in setOf("queued","running","paused")}
     }
@@ -646,6 +648,11 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             e is ApiHttpException&&e.status==401 -> if(hadSession)"Сеанс истёк или отозван. Подключитесь снова." else "Код недействителен, использован или истёк. Получите новый код."
             e is ApiHttpException&&e.status==409 -> "Состояние задачи изменилось. Обновите список."
             e is ApiHttpException -> e.message
+            e is javax.net.ssl.SSLException -> "Защищённое соединение не подтверждено. Проверьте адрес, дату устройства и сертификат сервера."
+            e is java.net.UnknownHostException -> "Не удалось найти сервер. Проверьте HTTPS-адрес и подключение к сети."
+            e is java.net.ConnectException -> "Сервер не отвечает. Проверьте подключение к сети и доступность CONTROL."
+            e is java.io.IOException -> if(hadSession) "Связь с сервером прервана. Сохранённые поручения остаются в журнале."
+                else "Результат подключения не подтверждён. Проверьте сеть; если код уже использован, получите новый."
             e is IllegalStateException&&e.message?.startsWith("Локальный выход")==true -> e.message
             else -> "Операция не подтверждена. Сохранённые поручения не удалены."
         }

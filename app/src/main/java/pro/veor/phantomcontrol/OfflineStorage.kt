@@ -195,7 +195,7 @@ private fun JSONObject.record():LocalRecord {
     require(events.size<=EVENT_CACHE_LIMIT&&events.distinctBy{it.page.id}.size==events.size)
     val quickSave=optJSONObject("quickSave")?.pendingQuickSave()
     val quickRuns=optJSONObject("quickRuns")?.let { commands ->
-        require(commands.length() <= 64)
+        require(commands.length() <= MAX_PENDING_QUICK_RUNS)
         commands.keys().asSequence().associate { id ->
             val value=commands.optJSONObject(id)
             val attempt=if(value==null)PendingQuickRun(canonicalQuickId(commands.getString(id)))

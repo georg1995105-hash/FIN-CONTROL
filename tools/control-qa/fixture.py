@@ -76,7 +76,7 @@ class Fixture(ThreadingHTTPServer):
         self.prefix=prefix
         self.dialogs_enabled=False;self.dialog_meta={};self.dialog_changes={};self.dialog_change_ids=[];self.fail_dialog_ack_once=False
         self.work_enabled=False;self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
-        self.codex_allowed=False;self.long_inputs_enabled=False;self.requests=[]
+        self.codex_allowed=False;self.long_inputs_enabled=False;self.requests=[];self.builtins_enabled=False
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
@@ -105,6 +105,16 @@ class Fixture(ThreadingHTTPServer):
         with self.lock:
             self.code=secrets.token_urlsafe(32)
             return self.code
+
+    def builtins(self):
+        available={'health','vpn','panel'}
+        rows=(('monitor','MONITOR',['health']),('fix_all','Исправить всё',[]),
+            ('panel','Анализ панели',['panel']),('vpn','Анализ VPN',['vpn']),
+            ('store','Анализ магазина и бота',['store']),('backups','Бэкапы',['backups']))
+        return [{'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'phantom-control:builtin:v1:'+key)),
+            'key':key,'version':1,'title':title,'steps':steps,'available':bool(steps) and all(s in available for s in steps),
+            'reason':'reviewed_executor_not_available' if key=='fix_all' else
+                None if all(s in available for s in steps) else 'source_not_configured'} for key,title,steps in rows]
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a):pass
@@ -145,6 +155,7 @@ class Handler(BaseHTTPRequestHandler):
                 if panel:steps.append({'id':'panel','title':'Анализ панели'})
                 return self.respond(200, {
                     'instance_id':self.server.instance_id,
+                    **({'builtins':self.server.builtins()} if self.server.builtins_enabled and panel else {}),
                     'edit_supported':extended,
                     **({'schema_version':4 if panel else 3,'limits':{'actions':64,'steps':5 if panel else 4},
                         'order':self.server.quick_order,'layout_revision':self.server.layout_revision,
@@ -159,6 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/v1/status':
                 status={'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]}
                 if self.server.long_inputs_enabled:status['features'].append('long_inputs_v1')
+                if self.server.builtins_enabled:status['features'].append('quick_builtins_v1')
                 if self.server.autopilot_feature:
                     status['features'].append('autopilot_v1');status['automation']=self.server.automation()
                     status['autopilot']='enabled' if self.server.autopilot_enabled else 'disabled'
@@ -333,6 +345,10 @@ class Handler(BaseHTTPRequestHandler):
                 if set(b) not in ({'instance_id','id','action_id'},{'instance_id','id','action_id','revision'}):return self.respond(400,{})
                 action_id=b['action_id']
                 action=self.server.quick_actions.get(action_id)
+                if action is None and self.server.builtins_enabled:
+                    builtin=next((item for item in self.server.builtins() if item['id']==action_id),None)
+                    if builtin and builtin['available'] and b.get('revision')==0:
+                        action={**builtin,'revision':0,'settings':{'mode':'no_ai'}}
                 prior=self.server.quick_runs.get(ident)
                 if prior is not None:
                     if prior['action_id']!=action_id:return self.respond(409,{})

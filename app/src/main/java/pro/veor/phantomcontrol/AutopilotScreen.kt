@@ -70,13 +70,7 @@ import androidx.compose.ui.semantics.semantics
             if(page.events.isEmpty())Text("На этой странице событий нет.")
             page.events.forEach { event ->
                 Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    Text(when(event.phase) {
-                        "enabled"->"Включён владельцем";"disabled"->"Выключен"
-                        "signal"->"Обнаружен сигнал";"verify"->"Независимая проверка";"reserved"->"Ремонт зарезервирован"
-                        "running"->"Выполняется";"succeeded"->"Результат подтверждён";"needs_review"->"Требуется проверка"
-                        "rollback"->"Выполняется откат";"rollback_verified"->"Откат подтверждён"
-                        else->event.phase
-                    },style=MaterialTheme.typography.titleSmall)
+                    Text(autopilotPhaseLabel(event.phase),style=MaterialTheme.typography.titleSmall)
                     Text(formatQuotaTime(event.at.toLong()),style=MaterialTheme.typography.bodySmall)
                     if(event.detail=="restored_quarantine")Text("Восстановлен журнал: автоматические действия остановлены.")
                     Text("Запрос · "+event.request.take(8),style=MaterialTheme.typography.labelSmall)

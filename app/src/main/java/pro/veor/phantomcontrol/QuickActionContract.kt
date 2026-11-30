@@ -59,6 +59,25 @@ internal data class QuickSettings(val description:String="",val icon:String="che
 }
 internal data class QuickDefinition(val id: String, val title: String, val steps: List<String>,
     val revision: Long? = null,val settings:QuickSettings?=null)
+internal val quickBuiltinNames=linkedMapOf("monitor" to "MONITOR","fix_all" to "Исправить всё",
+    "panel" to "Анализ панели","vpn" to "Анализ VPN","store" to "Анализ магазина и бота","backups" to "Бэкапы")
+private val builtinSteps=mapOf("monitor" to listOf("health"),"fix_all" to emptyList(),
+    "panel" to listOf("panel"),"vpn" to listOf("vpn"),"store" to listOf("store"),"backups" to listOf("backups"))
+internal const val MAX_PENDING_QUICK_RUNS=64+6
+internal data class QuickBuiltin(val id:String,val key:String,val steps:List<String>,val available:Boolean,val reason:String?) {
+    val title get()=quickBuiltinNames.getValue(key)
+    fun validate(availableSteps:List<String>)=apply {
+        canonicalQuickId(id)
+        require(key in quickBuiltinNames && steps==builtinSteps[key] &&
+            (reason==null || reason in setOf("source_not_configured","reviewed_executor_not_available")))
+        require(if(key=="fix_all")!available && reason=="reviewed_executor_not_available"
+            else available==steps.all{it in availableSteps} && (reason==null)==available)
+    }
+    fun definition()=QuickDefinition(id,title,steps,0,QuickSettings())
+    fun json()=JSONObject().put("id",id).put("key",key).put("version",1).put("title",title)
+        .put("steps",JSONArray(steps)).put("available",available).put("reason",reason?:JSONObject.NULL)
+}
+internal fun QuickCatalog.allDefinitions()=actions+builtins.map{it.definition()}
 internal val quickShortcutIcons = mapOf("check" to "Проверка", "list" to "Список", "project" to "Проект",
     "shield" to "Защита","server" to "Сервер","store" to "Магазин","backup" to "Бэкапы")
 
@@ -73,6 +92,7 @@ internal data class QuickCatalog(
     val canEdit: Boolean = false,
     val version:Int=2,val maxActions:Int=12,val maxSteps:Int=4,val order:List<String> = emptyList(),
     val layoutRevision:Long?=null,val analysisProfiles:List<String> = emptyList(),val scopes:Map<String,Set<String>> = emptyMap(),
+    val builtins:List<QuickBuiltin> = emptyList(),
 )
 internal data class QuickReport(val step: String, val state: String, val description: String)
 internal data class QuickAnalysis(val id:String,val state:String,val result:String)
@@ -103,6 +123,7 @@ internal fun JSONObject.quickEditor()=QuickEditorDraft(getBoolean("open"),getStr
     if(isNull("editing_id"))null else getString("editing_id"),if(isNull("revision"))null else getLong("revision"))
 
 internal fun QuickCatalog.json()=JSONObject().put("instance_id",instanceId).put("schema_version",version)
+    .put("builtins",JSONArray(builtins.map{it.json()}))
     .put("edit_supported",canEdit).put("steps",JSONArray(available.map{JSONObject().put("id",it).put("title",quickStepNames.getValue(it))}))
     .put("actions",JSONArray(actions.map { action ->
         JSONObject().put("id",action.id).put("title",action.title).put("steps",JSONArray(action.steps))
@@ -165,7 +186,22 @@ internal fun JSONObject.quickCatalog(expectedInstance: String): QuickCatalog {
     } } else emptyMap()
     require(order.distinct().size==order.size && (version<3 || order.toSet()==actions.map{it.id}.toSet()))
     require(profiles.size<=200 && profiles.distinct().size==profiles.size && profiles.all{it.startsWith("codex:") && it.length<=200})
-    return QuickCatalog(expectedInstance, steps, actions, optBoolean("edit_supported", false),version,maxActions,maxSteps,order,revision,profiles,scopes)
+    val builtins=optJSONArray("builtins")?.let { array ->
+        require(array.length()<=quickBuiltinNames.size)
+        objects(array).map { item ->
+            val key=item.getString("key");val entries=item.getJSONArray("steps").let{a->
+                require(a.length()<=1);List(a.length()){a.getString(it)}}
+            val enabled=item.getBoolean("available")
+            val reason=if(item.isNull("reason"))null else item.getString("reason")
+            require(key in quickBuiltinNames && item.getInt("version")==1 && item.getString("title")==quickBuiltinNames[key])
+            QuickBuiltin(item.getString("id"),key,entries,enabled,reason).validate(steps)
+        }.also { values ->
+            require(values.isEmpty() || version>=4 && values.map{it.key}.toSet()==quickBuiltinNames.keys &&
+                values.distinctBy{it.key}.size==values.size && values.distinctBy{it.id}.size==values.size &&
+                values.none{builtin->actions.any{it.id==builtin.id}})
+        }
+    }.orEmpty()
+    return QuickCatalog(expectedInstance, steps, actions, optBoolean("edit_supported", false),version,maxActions,maxSteps,order,revision,profiles,scopes,builtins)
 }
 
 internal fun negotiatedQuickVersion(features:Set<String>):Int = when {

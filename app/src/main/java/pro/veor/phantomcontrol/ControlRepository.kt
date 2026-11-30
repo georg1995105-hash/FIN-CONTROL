@@ -356,7 +356,7 @@ internal class ControlRepository private constructor(private val context:Context
             val current = checkNotNull(record)
             val attempt = prepareQuickRun(current.quickRuns[actionId],revision)
             val pending = current.quickRuns + (actionId to attempt)
-            require(pending.size <= 64)
+            require(pending.size <= MAX_PENDING_QUICK_RUNS)
             save(current.copy(quickRuns = pending))
             val result = client.quickRun(instance, attempt.id, actionId,attempt.revision)
             rememberQuickResult(result)

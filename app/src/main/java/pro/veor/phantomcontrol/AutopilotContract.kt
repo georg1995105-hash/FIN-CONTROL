@@ -6,6 +6,20 @@ import java.util.UUID
 
 private const val repairTarget="phantom-control-api.service"
 private val policyHash=Regex("[a-f0-9]{64}")
+internal fun autopilotPhaseLabel(phase:String)=when(phase) {
+    "enabled"->"Включён владельцем";"disabled"->"Выключен"
+    "signal"->"Обнаружен сигнал";"verify"->"Независимая проверка"
+    "reserved","recovery_reserved"->"Ремонт зарезервирован"
+    "running","recovery_dispatch_committed"->"Восстановление начато"
+    "succeeded","recovery_verified"->"Результат подтверждён"
+    "needs_review","recovery_needs_review","postcheck_unconfirmed"->"Результат требует проверки"
+    "recovery_aborted"->"Отменено до начала изменений"
+    "rollback","rollback_started"->"Выполняется откат"
+    "rollback_verified"->"Откат подтверждён"
+    "rollback_unconfirmed"->"Откат требует проверки"
+    "recovery_owner_reconciled"->"Работа проверена оператором"
+    else->"Событие автопилота"
+}
 data class AutopilotPolicy(val id:String,val sha:String,val source:String,val acceptance:String) {
     fun validate()=apply {
         require(Regex("[a-z0-9][a-z0-9-]{0,63}").matches(id) && policyHash.matches(sha) &&

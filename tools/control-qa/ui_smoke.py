@@ -738,9 +738,38 @@ try:
     node_scrolling('LONG_END',contains=True)
     with server.lock:server.online=True
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
-    with server.lock:server.token=None
-    tap('Обновить')
+    with server.lock:
+        server.builtins_enabled=True
+        native_task_count=len(server.tasks)
+    tap('Обновить');section('Быстрые действия')
+    node_scrolling('Штатные действия',reverse=True)
+    node('MONITOR',enabled=True)
+    assert find_node(dump(),'Исправить всё',actionable=True) is None, 'Unqualified repair became executable'
+    tap('MONITOR')
+    node_scrolling('MONITOR — завершено')
+    with server.lock:
+        monitor_id=str(uuid.uuid5(uuid.NAMESPACE_URL,'phantom-control:builtin:v1:monitor'))
+        native_runs=[run for run in server.quick_runs.values() if run['action_id']==monitor_id]
+        assert len(native_runs)==1 and len(server.tasks)==native_task_count
+        assert native_runs[0].get('analysis') is None
+    screenshot('35-native-builtins')
+    with server.lock:server.online=False
+    adb('shell','am','force-stop',PKG);start()
+    node_scrolling('Штатные действия',reverse=True)
+    assert find_node(dump(),'MONITOR',actionable=True) is None, 'Offline builtin could start'
+    screenshot('36-native-builtins-offline')
+    with server.lock:server.online=True
+    tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    with server.lock:
+        revoke_request_start=len(server.requests)
+        server.token=None
+    # The existing foreground poll (or the already in-flight refresh) can
+    # observe revocation before another button tap. The locked UI correctly
+    # disables refresh; verify the actual response and lock, not a second tap.
     node('Сеанс истёк или отозван. Подключитесь снова.')
+    with server.lock:
+        assert any(row['method']=='GET' and row['path']=='/v1/status' and row['status']==401
+                   for row in server.requests[revoke_request_start:]), 'Revocation was not observed by actual API request'
     section('Настройки');node('Одноразовый код')
     screenshot('03-revoked')
     adb('shell','am','force-stop',PKG);start()

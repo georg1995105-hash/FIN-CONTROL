@@ -13,7 +13,9 @@ jobs:
   device:
     name: Android 15 ${{ matrix.form_factor }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # The complete contract now includes paced 7k input, cold restarts and
+    # native-button/offline evidence. Preserve every assertion within one run.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:

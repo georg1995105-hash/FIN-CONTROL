@@ -29,6 +29,17 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
     var iconId by rememberSaveable { mutableStateOf<String?>(null) }
     var saveAttempted by rememberSaveable { mutableStateOf(false) }
     ControlColumns(wide,start={
+        if(catalog?.builtins?.isNotEmpty()==true)ControlCard("Штатные действия","Проверенные источники · без вызова модели") {
+            catalog.builtins.forEach { builtin ->
+                OutlinedButton(onClick={state.runQuickAction(builtin.id)},enabled=enabled && state.canRunQuickAction(builtin.definition()),
+                    modifier=Modifier.fillMaxWidth()) {Text(builtin.title)}
+                if(!builtin.available)Text(if(builtin.key=="fix_all")
+                    "Исполнение недоступно: безопасный ремонт ещё не принят. Изменения не выполняются."
+                    else "Источник ещё не подключён к CONTROL.",style=MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick={state.editQuickDraft(QuickEditorDraft(open=true));saveAttempted=false},
+                enabled=enabled && catalog.actions.size<catalog.maxActions) {Text("Добавить действие")}
+        }
         ControlCard("Ваши проверки", "Соберите несколько проверок и запускайте их одним нажатием.") {
             if(!state.connected || state.stale)Text("Подключите CONTROL, чтобы запустить проверку.")
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -74,7 +85,7 @@ internal fun QuickActionsSection(state: ControlState, wide: Boolean) {
         state.quickResult?.let { QuickResultCard(it) }
         if(state.quickHistory.isNotEmpty())ControlCard("Последние запуски") {
             state.quickHistory.take(5).forEach { run ->
-                val label=catalog?.actions?.firstOrNull{it.id==run.actionId}?.title?:"Удалённое действие"
+                val label=catalog?.allDefinitions()?.firstOrNull{it.id==run.actionId}?.title?:"Удалённое действие"
                 Text(label+" — "+statusLabel(run.state).replaceFirstChar{it.lowercase()},style=MaterialTheme.typography.bodyMedium)
                 TextButton(onClick={state.openQuickResult(run.id)},enabled=state.canOpenQuickResult(run.id)){Text("Открыть результат")}
             }
@@ -183,14 +194,14 @@ private fun shortcutIcon(key:String?)=when(key) {
     else->Icons.Filled.Check
 }
 
-/** Home shortcuts execute saved, server-advertised read-only actions, not navigation placeholders. */
+/** Home shortcuts execute server-advertised native and saved read-only actions. */
 @Composable
 internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
     val catalog = state.quickCatalog
     val enabled = state.connected && !state.stale && !state.busy &&
         !state.storageDamaged && !state.cacheLocked
     ControlCard("Мои действия", if((catalog?.version?:2)>=3)"Операции в выбранной области" else "Готовые проверки без расходования квот ИИ") {
-        val actions = orderedQuickDefinitions(catalog?.actions.orEmpty(),state.quickOrder)
+        val actions = catalog?.builtins.orEmpty().map{it.definition()}+orderedQuickDefinitions(catalog?.actions.orEmpty(),state.quickOrder)
         if (actions.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -217,6 +228,9 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
         } else {
             Text(if (catalog == null) "Список действий недоступен." else "Создайте свои проверки.")
         }
+        if(catalog?.builtins?.isNotEmpty()==true)TextButton(onClick={
+            state.editQuickDraft(QuickEditorDraft(open=true));showActions()
+        },enabled=enabled && catalog.actions.size<catalog.maxActions) {Text("Добавить действие")}
         TextButton(onClick = showActions) { Text("Настроить действия") }
         state.quickResult?.let { result ->
             HorizontalDivider()
@@ -238,7 +252,7 @@ internal fun HomeQuickActions(state: ControlState, showActions: () -> Unit) {
         if(state.quickHistory.isNotEmpty()) {
             Text("Последние запуски",style=MaterialTheme.typography.titleSmall)
             state.quickHistory.take(3).forEach { run ->
-                val title=catalog?.actions?.firstOrNull{it.id==run.actionId}?.title ?: "Удалённое действие"
+                val title=catalog?.allDefinitions()?.firstOrNull{it.id==run.actionId}?.title ?: "Удалённое действие"
                 Text(title+" — "+statusLabel(run.state).replaceFirstChar{it.lowercase()},
                     style=MaterialTheme.typography.bodySmall)
             }
