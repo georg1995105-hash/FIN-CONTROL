@@ -1,0 +1,61 @@
+name: PHANTOM CONTROL public store read-only browser
+on:
+  push:
+    branches: [work/phantom-control-20261128]
+    paths: ["tools/control-qa/store_browser.cjs", ".github/workflows/phantom-control-store-browser.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phantom-control-store-browser-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    if: github.repository == 'georg1995105-hash/FIN-CONTROL' && github.ref == 'refs/heads/work/phantom-control-20261128'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RUNNER_ENVIRONMENT: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify read-only request boundary
+        run: node tools/control-qa/store_browser.cjs --self-test
+      - name: Verified ephemeral browser SDK (no browser download or install scripts)
+        run: |
+          python3 -B - <<'PYSDK'
+          import base64,hashlib,io,os,pathlib,tarfile,tempfile,urllib.request
+          with urllib.request.urlopen('https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.1.tgz',timeout=30) as response:
+              data=response.read(16*1024*1024+1)
+          assert len(data)<=16*1024*1024
+          assert base64.b64encode(hashlib.sha512(data).digest()).decode()=='hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw=='
+          root=pathlib.Path(tempfile.mkdtemp(prefix='pc-store-sdk-',dir=os.environ['RUNNER_TEMP']))
+          with open(os.environ['GITHUB_ENV'],'a') as output:output.write('PC_BROWSER_SDK='+str(root/'package')+'\n')
+          with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
+              members=archive.getmembers()
+              assert len(members)<10000 and sum(member.size for member in members)<100*1024*1024
+              assert all(member.name.startswith('package/') and not member.issym() and not member.islnk() for member in members)
+              archive.extractall(root,filter='data')
+          PYSDK
+      - name: Public storefront in normal sandboxed Chrome
+        run: node tools/control-qa/store_browser.cjs
+      - name: Public-page evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phantom-control-store-readonly-browser
+          path: store-browser-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove only this job's temporary SDK
+        if: always()
+        run: |
+          python3 -B - <<'PYCLEAN'
+          import os,pathlib,shutil
+          value=os.environ.get('PC_BROWSER_SDK')
+          if value:
+              root=pathlib.Path(value).parent
+              assert root.parent==pathlib.Path(os.environ['RUNNER_TEMP']) and root.name.startswith('pc-store-sdk-')
+              shutil.rmtree(root)
+          PYCLEAN
