@@ -76,7 +76,7 @@ class Fixture(ThreadingHTTPServer):
         self.prefix=prefix
         self.dialogs_enabled=False;self.dialog_meta={};self.dialog_changes={};self.dialog_change_ids=[];self.fail_dialog_ack_once=False
         self.work_enabled=False;self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
-        self.codex_allowed=False;self.long_inputs_enabled=False
+        self.codex_allowed=False;self.long_inputs_enabled=False;self.requests=[]
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
@@ -118,6 +118,9 @@ class Handler(BaseHTTPRequestHandler):
         self.path=self.path[len(prefix):]
         return True
     def respond(self,status,payload):
+        # Endpoint/status metadata only: no session code, token, request body,
+        # or TLS secrets are retained in uploaded lab diagnostics.
+        self.server.requests.append({'method':self.command,'path':self.path,'status':status})
         b=json.dumps(payload,ensure_ascii=False).encode()
         self.send_response(status);self.send_header('Content-Type','application/json')
         self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)

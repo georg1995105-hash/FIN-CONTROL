@@ -109,7 +109,15 @@ def wait_editor(value=None,limit=15):
 def enter(label,value):
     tap(label)
     wait_editor()
-    adb('shell','input','text',value,timeout=90 if len(value)>4000 else 25)
+    if len(value)>4000:
+        # A single shell input emits thousands of asynchronous key events and
+        # can overrun the emulator/Compose input connection. Pace the producer
+        # against the actual editor; never repair or silently accept lost text.
+        for end in range(0,len(value),64):
+            adb('shell','input','text',value[end:end+64])
+            wait_editor(value[:end+64])
+    else:
+        adb('shell','input','text',value)
     # Verify the real editor, not another text label or a disabled button's child.
     if label!='Одноразовый код':wait_editor(value)
     info=adb('shell','dumpsys','input_method').decode(errors='replace')
@@ -743,7 +751,7 @@ except Exception:
     screenshot('failure')
     try:
         # Capture only the app/emulator failure diagnostics in this synthetic lab.
-        (OUT/'failure-logcat.txt').write_bytes(adb('logcat','-d','-t','1500','ControlQuickActions:E','AndroidRuntime:E','ActivityManager:I','*:S'))
+        (OUT/'failure-logcat.txt').write_bytes(adb('logcat','-d','-t','1500','*:W'))
     except Exception:pass
     try:
         dump()
@@ -752,6 +760,7 @@ except Exception:
     # Synthetic fixture data only; never export tokens, codes or TLS private keys.
     with server.lock:
         (OUT/'failure-fixture.json').write_text(json.dumps(list(server.tasks.values()),ensure_ascii=False,indent=2))
+        (OUT/'failure-requests.json').write_text(json.dumps(server.requests,indent=2))
     raise
 finally:
     server.shutdown();thread.join();server.server_close()
