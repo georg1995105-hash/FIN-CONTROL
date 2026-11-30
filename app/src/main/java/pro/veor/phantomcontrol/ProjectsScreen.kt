@@ -84,7 +84,8 @@ private fun DecisionHistory(state: ControlState, canRequest: Boolean, onCreate: 
     val page = state.projectPage
     ControlCard("История решений") {
         FilledTonalButton(onClick = onCreate, enabled = canRequest) { Text("Новое решение") }
-        if (page?.decisions?.isEmpty() == true) Text("Записей пока нет.")
+        if(page==null)Text("История ещё не загружена.")
+        else if (page.decisions.isEmpty()) Text("Записей пока нет.")
         page?.decisions.orEmpty().forEach { decision ->
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

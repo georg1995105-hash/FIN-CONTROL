@@ -433,7 +433,15 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             repository.recordDecision(request.first,draft)
             pendingDecision=null
             projectDecisionSaved++
-            projectPage=repository.projectHistory(draft.projectId,null)
+            // The write is acknowledged. A failed history read must not turn
+            // that receipt into an apparent failed write or stale empty page.
+            projectPage=null
+            try { projectPage=repository.projectHistory(draft.projectId,null) }
+            catch(e:CancellationException){throw e}
+            catch(e:Exception) {
+                if(e is ApiHttpException && e.status in setOf(401,409))throw e
+                error="Решение сохранено сервером. История пока недоступна. Нажмите «Последние записи»."
+            }
         }
     }
     fun refreshDevelopment() {

@@ -328,7 +328,11 @@ try:
     tap('Новое решение')
     enter('Решение','qa_decision')
     enter('Обоснование','qa_reason')
+    with server.lock:server.fail_decision_history_once=True
     tap('Записать решение')
+    node('Решение сохранено сервером. История пока недоступна. Нажмите «Последние записи».')
+    with server.lock:assert len(server.decisions)==1
+    node('Последние записи',enabled=True);tap('Последние записи')
     node('qa_decision');node('qa_reason')
     with server.lock:
         assert len(server.decisions)==1

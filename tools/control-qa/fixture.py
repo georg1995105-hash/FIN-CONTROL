@@ -93,6 +93,7 @@ class Fixture(ThreadingHTTPServer):
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
         self.decisions={}
+        self.fail_decision_history_once=False
         self.autopilot_enabled=False;self.autopilot_feature=False;self.autopilot_revision=0
         self.autopilot_changes={};self.autopilot_events=[];self.fail_autopilot_ack_once=False
         self.panel_feature=False;self.advanced_quick=False;self.quick_order=[];self.layout_revision=0;self.layout_changes={}
@@ -461,6 +462,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(409,{})
                 scope={k:b[k] for k in ('instance_id','project_id')}
                 if self.path.endswith('/history'):
+                    if self.server.fail_decision_history_once:
+                        self.server.fail_decision_history_once=False
+                        return self.respond(503,{'error':'Synthetic post-ack history failure'})
                     return self.respond(200,{**scope,'next_before':None,'decisions':list(self.server.decisions.values())[::-1]})
                 entry={k:b[k] for k in ('request_id','title','detail','revision')}
                 prior=self.server.decisions.get(b['request_id'])
