@@ -180,31 +180,27 @@ def keyboard_visible():
 
 def verify_chat_keyboard():
     tap('Чат')
-    try:
-        tap('Сообщение')
-        wait_editor()
-        # The generated AVD explicitly has hw.keyboard=no. Do not depend on
-        # changing the IME service's cached hardware-keyboard preference.
-        deadline=time.monotonic()+12
-        while not keyboard_input_visible(adb('shell','dumpsys','input_method')) and time.monotonic()<deadline:
-            time.sleep(.3)
-        # Service intent alone is not proof that the actual IME surface was
-        # drawn. Retain the native window/insets evidence for visual review.
-        time.sleep(1)
-        method=adb('shell','dumpsys','input_method')
-        (OUT/'17-chat-input-method.txt').write_bytes(method)
-        (OUT/'17-chat-ime-windows.txt').write_bytes(adb('shell','dumpsys','window','windows'))
-        (OUT/'17-chat-keyboard-setting.txt').write_bytes(adb('shell','settings','get','secure','show_ime_with_hard_keyboard'))
-        screenshot('17-chat-keyboard')
-        assert keyboard_input_visible(method), 'Android IME input view did not open for the chat editor'
-        adb('shell','input','keyevent','4')
-        deadline=time.monotonic()+8
-        while keyboard_visible() and time.monotonic()<deadline:
-            time.sleep(.3)
-        assert not keyboard_visible(), 'Android keyboard did not close after Back'
-    finally:
-        adb('shell','settings','put','secure','show_ime_with_hard_keyboard','0')
-
+    tap('Сообщение')
+    wait_editor()
+    # The headless emulator may still advertise a QWERTY input device.
+    # Soft input is enabled before the IME's first editor connection.
+    deadline=time.monotonic()+12
+    while not keyboard_input_visible(adb('shell','dumpsys','input_method')) and time.monotonic()<deadline:
+        time.sleep(.3)
+    # Service intent alone is not proof that the actual IME surface was
+    # drawn. Retain the native window/insets evidence for visual review.
+    time.sleep(1)
+    method=adb('shell','dumpsys','input_method')
+    (OUT/'17-chat-input-method.txt').write_bytes(method)
+    (OUT/'17-chat-ime-windows.txt').write_bytes(adb('shell','dumpsys','window','windows'))
+    (OUT/'17-chat-keyboard-setting.txt').write_bytes(adb('shell','settings','get','secure','show_ime_with_hard_keyboard'))
+    screenshot('17-chat-keyboard')
+    assert keyboard_input_visible(method), 'Android IME input view did not open for the chat editor'
+    adb('shell','input','keyevent','4')
+    deadline=time.monotonic()+8
+    while keyboard_visible() and time.monotonic()<deadline:
+        time.sleep(.3)
+    assert not keyboard_visible(), 'Android keyboard did not close after Back'
 
 launcher_recoveries=0
 def start():
@@ -239,9 +235,12 @@ def start():
 
 server=Fixture(sys.argv[1],sys.argv[2],prefix='/phantom-control')
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+original_ime_setting=adb('shell','settings','get','secure','show_ime_with_hard_keyboard').decode().strip()
 try:
+    # Configure the fresh lab before its first IME binding, not after tapping.
+    adb('shell','settings','put','secure','show_ime_with_hard_keyboard','1')
+    assert adb('shell','settings','get','secure','show_ime_with_hard_keyboard').strip()==b'1'
     adb('install','-r',sys.argv[3],timeout=120)
-    adb('shell','settings','put','secure','show_ime_with_hard_keyboard','0')
     adb('shell','input','keyevent','82')
     start()
     width,height,density=screen_metrics()
@@ -919,3 +918,7 @@ except Exception:
     raise
 finally:
     server.shutdown();thread.join();server.server_close()
+    if original_ime_setting=='null':
+        adb('shell','settings','delete','secure','show_ime_with_hard_keyboard')
+    else:
+        adb('shell','settings','put','secure','show_ime_with_hard_keyboard',original_ime_setting)
