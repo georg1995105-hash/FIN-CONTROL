@@ -21,6 +21,21 @@ class ChatHandoffTest {
         assertTrue(value.draftExcerpt);assertTrue(value.text.length<=4000)
         assertTrue(value.text.contains("Выдержка из поручения"));assertEquals(14000,draft.length)
     }
+    @Test fun extendedHandoffPreservesLongDraftAndEnforcesUnicodeWireBudget() {
+        val draft="Проверь и исправь причину.\n".repeat(300)
+        val full=prepareDevelopmentHandoff(draft,null,null,MAX_DEVELOPMENT_INPUT_CHARS)
+        assertEquals(draft,full.text);assertFalse(full.reduced)
+        val kept=prepareDevelopmentHandoff(draft,"question","a".repeat(16000),MAX_DEVELOPMENT_INPUT_CHARS)
+        assertEquals(draft,kept.text);assertTrue(kept.draftOnly)
+        val context=prepareDevelopmentHandoff("","漢".repeat(16000),"漢".repeat(16000),MAX_DEVELOPMENT_INPUT_CHARS)
+        assertTrue(context.reduced);assertTrue(developmentInputFits(context.text))
+        assertEquals(context.text,String(context.text.toByteArray(Charsets.UTF_8),Charsets.UTF_8))
+        assertFalse(developmentInputFits(draft,4000))
+        assertEquals(4000,developmentInputLimit(emptySet()))
+        assertEquals(MAX_DEVELOPMENT_INPUT_CHARS,developmentInputLimit(setOf("development_long_inputs_v1")))
+        assertEquals(draft,DevelopmentDraft(draft).text)
+        assertEquals(draft,DraftTexts(codexHandoff=draft).codexHandoff)
+    }
     @Test fun draftOnlyByDefault() {
         assertEquals("new", chatHandoffText("new", "old", "answer", false))
         assertEquals("", chatHandoffText("", "old", "answer", false))

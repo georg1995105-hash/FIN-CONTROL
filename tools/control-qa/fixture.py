@@ -51,7 +51,7 @@ def terminal_history(tasks,kind,before):
     page=rows[:40]
     return {'tasks':[task_record(t) for t in page],'has_more':len(rows)>40,'next_before':page[-1]['id'] if len(rows)>40 else None}
 
-def work_projection(server):
+def work_projection(server,long_development=False):
     rows=[]
     for task in recent_tasks(server.tasks):
         rows.append({'request_id':task['id'],'journal_instance':server.instance_id,
@@ -64,6 +64,14 @@ def work_projection(server):
             'kind':'quick_action','origin':'owner','title':action.get('title','Удалённое действие'),
             'state':run['state'],'phase':run['state'],'profile':None,'updated_at':None,
             'evidence':[],'provider_usage':None})
+    for ident,job in server.development_jobs.items():
+        text=server.development_requests[ident]['request']
+        if not long_development and len(text)>4000:text=text[:3500]+' [Сокращённый просмотр; полный текст сохранён]'
+        rows.append({'request_id':ident,'journal_instance':server.instance_id,'kind':'development',
+            'origin':'owner','title':text,'state':job['state'],'phase':job['publication']['ci'],
+            'profile':server.development_requests[ident]['profile'],'updated_at':None,
+            'evidence':[{'kind':'candidate','sha':job['commit']},
+                        {'kind':'publication',**job['publication']}],'provider_usage':None})
     revision=hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
     return {'schema_version':1,'journal_instance':server.instance_id,'revision':revision,
             'restore_pending':False,'tasks':rows[:64],'has_more':len(rows)>64}
@@ -76,6 +84,7 @@ class Fixture(ThreadingHTTPServer):
         self.prefix=prefix
         self.dialogs_enabled=False;self.dialog_meta={};self.dialog_changes={};self.dialog_change_ids=[];self.fail_dialog_ack_once=False
         self.work_enabled=False;self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
+        self.development_enabled=False;self.development_extended=True;self.development_jobs={};self.development_requests={}
         self.codex_allowed=False;self.long_inputs_enabled=False;self.requests=[];self.builtins_enabled=False
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
@@ -167,6 +176,15 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if self.path=='/v1/projects':
                 return self.respond(200,{'instance_id':self.server.instance_id,'projects':self.server.projects})
+            if self.path=='/v1/projects/development' and self.server.development_enabled:
+                return self.respond(200,{'instance_id':self.server.instance_id,
+                    'limits':{'version':2,'request_chars':4000,'source_paths':30,'prompt_bytes':131072},
+                    **({'extended_limits':{'version':3,'request_chars':16384,'request_wire_bytes':32768,
+                         'source_paths':30,'prompt_bytes':131072}} if self.server.development_extended else {}),
+                    'projects':[{'id':'fixture','base':'a'*40,'paths':['src/file'+str(n)+'.kt' for n in range(7)]}]})
+            if self.path=='/v1/projects/development/jobs' and self.server.development_enabled:
+                return self.respond(200,{'instance_id':self.server.instance_id,
+                    'jobs':list(self.server.development_jobs.values())})
             if self.path=='/v1/status':
                 status={'version':1,'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'autopilot':'disabled','instance_id':self.server.instance_id,'features':['chat_parent','cancel_queued','pause_queued','durable_outbox_v1','task_lookup_v1','task_events_v1','assessment_v1','task_history_v1','codex_usage_v1','project_memory_v1','quick_actions_v1'],'codexUsage':{'observedAt':int(dt.datetime.now(dt.timezone.utc).timestamp()),'ordinaryUsageAllowed':self.server.codex_allowed,'windows':{'primary':{'usedPercent':54,'windowDurationMins':300,'resetsAt':None}}},'assessment':{'state':'confirmed_faults','coverage_complete':True,'counts':{'ok':0,'degraded':0,'failed':1,'unknown':0},'findings':[{'name':'Тест платежей','state':'failed','next_step':'investigate_cause'}],'mode':'read_only','repair_allowed':False},'services':[{'name':'Тест платежей','state':'failed','detail':'Синтетический отказ'}],'capabilities':[{'kind':'diagnose','models':['local-readonly']},{'kind':'chat','models':self.server.chat_models}]}
                 if self.server.long_inputs_enabled:status['features'].append('long_inputs_v1')
@@ -177,9 +195,12 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.advanced_quick:status['features'].append('quick_actions_v3')
                 if self.server.panel_feature:status['features'].append('quick_actions_v4')
                 if self.server.dialogs_enabled:status['features'].append('conversation_index_v1')
+                if self.server.development_enabled:
+                    status['features'].append('project_development_v1')
+                    if self.server.development_extended:status['features'].append('development_long_inputs_v1')
                 if self.server.work_enabled:
                     status['features'].append('task_envelope_v1')
-                    status['work']=work_projection(self.server)
+                    status['work']=work_projection(self.server,self.headers.get('X-Phantom-Long-Development')=='1')
                 return self.respond(200,status)
             if self.path=='/v1/tasks':
                 advance_tasks(self.server.tasks,time.monotonic(),self.server.codex_allowed)
@@ -187,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(404,{})
     def do_POST(self):
         try:
-            n=int(self.headers.get('Content-Length','0'));assert 0<n<=24576
+            n=int(self.headers.get('Content-Length','0'));assert 0<n<=65536
             b=json.loads(self.rfile.read(n));assert isinstance(b,dict)
         except (ValueError,TypeError,AssertionError):return self.respond(400,{})
         with self.server.lock:
@@ -389,6 +410,24 @@ class Handler(BaseHTTPRequestHandler):
                     run['analysis']={key:task[key] for key in ('id','state','result')}
                 self.server.quick_runs[ident]=run
                 return self.respond(200,{**projected_run(ident,run),'replayed':False})
+            if self.path=='/v1/projects/development/jobs' and self.server.development_enabled:
+                if b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                ident=b.get('request_id')
+                if not isinstance(ident,str):return self.respond(400,{})
+                old=self.server.development_requests.get(ident)
+                if old is not None:
+                    if old!=b:return self.respond(409,{})
+                else:
+                    if (b.get('project_id')!='fixture' or b.get('base')!='a'*40 or
+                            b.get('profile') not in self.server.chat_models or
+                            not isinstance(b.get('request'),str) or not b['request'].strip() or
+                            len(b['request'])>(16384 if self.server.development_extended else 4000) or
+                            len(json.dumps(b['request'],ensure_ascii=False).encode())>32768 or
+                            b.get('paths')!=['src/file'+str(n)+'.kt' for n in range(7)]):return self.respond(400,{})
+                    self.server.development_requests[ident]=b
+                    self.server.development_jobs[ident]={'id':ident,'state':'prepared','commit':'b'*40,
+                        'publication':{'state':'draft_pr','url':'https://github.com/fixture/project/pull/1','ci':'passed'}}
+                return self.respond(200,{key:self.server.development_jobs[ident][key] for key in ('id','state','commit')})
             if self.path in ('/v1/projects/history','/v1/projects/decisions'):
                 if b.get('project_id')!='fixture' or b.get('instance_id')!=self.server.instance_id:
                     return self.respond(409,{})

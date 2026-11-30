@@ -5,6 +5,12 @@ import org.junit.Test
 import java.util.UUID
 
 class ChatInputTest {
+    @Test fun largeDevelopmentProjectionRemainsBoundedAndDoesNotExtendLocalOperations() {
+        val text="Поручение ".repeat(800)
+        assertTrue(taskTitleFits("development",text))
+        assertFalse(taskTitleFits("diagnose",text))
+        assertFalse(taskTitleFits("development","я".repeat(MAX_DEVELOPMENT_INPUT_CHARS)))
+    }
     @Test fun countsActualUnicodeAndEscapingWithoutSplittingSurrogates() {
         assertTrue(chatInputFits("я".repeat(14000)))
         assertTrue(chatInputFits("x".repeat(MAX_CHAT_INPUT_CHARS)))

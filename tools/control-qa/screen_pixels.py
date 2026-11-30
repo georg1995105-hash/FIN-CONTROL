@@ -19,12 +19,13 @@ def pixel_rgb(raw: bytes, x: int, y: int, *, width: int, height: int) -> tuple[i
     return tuple(raw[offset:offset + 3])
 
 
-def tablet_light_colors(raw: bytes, *, width: int, height: int):
+def tablet_light_colors(raw: bytes, *, width: int, height: int, panel_y: int):
     def at(x, y):
         return pixel_rgb(raw, x, y, width=width, height=height)
 
-    # The first panel sits above the buttons. The right gutter is outside the
-    # centered content column, so neither sample depends on an action's tint.
+    # Locate the panel by its actual heading, so product chrome may grow without
+    # mistaking page background for card background. Sample beyond the short
+    # heading's text. The right gutter is outside the centered content column.
     gutter = {at(width - width // 32, height * quarter // 4) for quarter in (1, 2, 3)}
-    first_panel = {at(width // 2, height * fraction // 20) for fraction in (4, 5, 6)}
+    first_panel = {at(width * 3 // 4, panel_y + offset) for offset in (-3, 0, 3)}
     return gutter, first_panel

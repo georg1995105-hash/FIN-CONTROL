@@ -158,9 +158,9 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
     var advanced by rememberSaveable(project.id) { mutableStateOf(false) }
     var profile by rememberSaveable(project.id) { mutableStateOf(saved.profile.orEmpty()) }
     var profileMenu by rememberSaveable(project.id) { mutableStateOf(false) }
-    LaunchedEffect(registered?.base) {
+    LaunchedEffect(registered?.base,limits.sourcePaths) {
         val available=registered?.paths.orEmpty()
-        selectedPaths=selectedPaths.filter { it in available }.ifEmpty { available.take(2) }
+        selectedPaths=selectedPaths.filter { it in available }.ifEmpty { available.take(limits.sourcePaths) }
     }
     LaunchedEffect(profiles) {
         if (profile.isBlank()) profile=profiles.firstOrNull().orEmpty()
@@ -174,8 +174,16 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
         } else if (registered.base == null) {
             Text("Исполнитель зарегистрирован, но актуальная база проекта недоступна.")
         } else {
-            OutlinedTextField(request, { if (it.length <= limits.requestChars) { request = it; state.editDevelopmentDraft(project.id,DevelopmentDraft(it,profile,selectedPaths)) } }, Modifier.fillMaxWidth(),
-                label = { Text("Что необходимо разработать или исправить") }, minLines = 3, maxLines = 5)
+            OutlinedTextField(request, { if (developmentInputFits(it)) { request = it; state.editDevelopmentDraft(project.id,DevelopmentDraft(it,profile,selectedPaths)) } }, Modifier.fillMaxWidth(),
+                label = { Text("Что необходимо разработать или исправить") }, minLines = 3, maxLines = 5,
+                isError = !developmentInputFits(request,limits.requestChars),
+                supportingText = if(!developmentInputFits(request,limits.requestChars)) ({
+                    Text("Этот сервер принимает до "+limits.requestChars+" символов и 32 КиБ. Полный черновик сохранён.")
+                }) else null)
+            ChatTextFile(canRequest,request) { imported ->
+                request=imported
+                state.editDevelopmentDraft(project.id,DevelopmentDraft(imported,profile,selectedPaths))
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { profileMenu = true }, enabled = canRequest && profiles.isNotEmpty()) {
                     Text(if (profile.isEmpty()) "Выбрать Codex" else profile.substringAfter("codex:"))
@@ -213,7 +221,7 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
             }
             Button(onClick = { state.submitDevelopment(project.id, profile, request, selectedPaths) },
                 enabled = canRequest && !state.developmentNeedsReview &&
-                    !state.hasPendingDevelopment(project.id) && profile in profiles && request.isNotBlank() &&
+                    !state.hasPendingDevelopment(project.id) && profile in profiles && request.isNotBlank() && developmentInputFits(request,limits.requestChars) &&
                     selectedPaths.isNotEmpty() && selectedPaths.size <= limits.sourcePaths) {
                 Text("Поручить разработку")
             }

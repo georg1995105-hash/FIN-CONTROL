@@ -27,4 +27,4 @@ internal fun chatInputFits(text:String,limit:Int=MAX_CHAT_INPUT_CHARS):Boolean {
     return true
 }
 internal fun taskTitleFits(kind:String,text:String)=text.isNotEmpty() &&
-    if(kind=="chat")chatInputFits(text) else text.length<=4000
+    if(kind=="chat")chatInputFits(text) else if(kind=="development")developmentInputFits(text) else text.length<=4000

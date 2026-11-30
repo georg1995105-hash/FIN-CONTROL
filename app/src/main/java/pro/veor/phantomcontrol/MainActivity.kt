@@ -16,11 +16,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -239,7 +237,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
         persistDrafts()
     }
     fun handoffToDevelopment(text:String) {
-        if(busy || storageDamaged || cacheLocked || composerJournal==null || text.length !in 1..4000) return
+        if(busy || storageDamaged || cacheLocked || composerJournal==null || text.isBlank() || !developmentInputFits(text)) return
         composerInput=composerInput.copy(codexHandoff=text)
         persistDrafts(true)
     }
@@ -297,6 +295,11 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     fun refresh(){if(connected&&!refreshing)runWork{
         repository.refresh()
         applyLocal(repository.state.value)
+        // An explicit refresh must discover newly deployed native actions even
+        // when an older catalog was already restored from encrypted storage.
+        if(connected && !stale && quickCatalog!=null &&
+            snapshot?.features?.contains("quick_actions_v1")==true)
+            quickCatalog=repository.quickCatalog()
         refreshDevelopmentJobsIfDue(force=true)
     }}
     private suspend fun refreshDevelopmentJobsIfDue(force:Boolean=false) {
@@ -447,7 +450,7 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
             snapshot?.features?.contains("project_development_v1")!=true ||
             paths.isEmpty() || !registered.paths.containsAll(paths))return
         val limits=developmentCatalog?.limits ?: return
-        if(prompt.length>limits.requestChars || paths.size>limits.sourcePaths) return
+        if(!developmentInputFits(prompt,limits.requestChars) || paths.size>limits.sourcePaths) return
         val text=prompt.trim()
         val previous=pendingDevelopment?.takeIf {
             it.project==project && it.base==base && it.profile==profile &&
@@ -719,8 +722,8 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
         if(navigation.page==14)s.closeQuickReport()
         navigation = navigation.back();s.saveNavigation(navigation)
     }
-    val icons=listOf(Icons.Filled.Home,Icons.Filled.List,Icons.Filled.Email,
-        Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build,Icons.Filled.Build)
+    val icons=listOf(ControlIcons.Home,Icons.Filled.List,ControlIcons.Chat,
+        Icons.Filled.Settings,Icons.Filled.Refresh,Icons.Filled.Build,Icons.Filled.Menu,Icons.Filled.Build,ControlIcons.Code)
     val hasProjects=s.snapshot?.features?.contains("project_memory_v1")==true
     val hasActions=s.snapshot?.features?.contains("quick_actions_v1")==true
     val railPages=ControlNavigation.roots
@@ -808,27 +811,30 @@ private fun modelLabel(value:String)=if(value=="local-readonly")"Штатная 
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()){
         if(maxWidth>=700.dp){
-            Row(Modifier.fillMaxSize()){
-                NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.verticalScroll(rememberScrollState()),
-                        verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                        railPages.forEach { id ->
-                            NavigationRailItem(selected=navigation.tab==railPages.indexOf(id), onClick={navigate(id)},
-                                icon={Icon(icons[id],titles[id])},label={Text(when(id) { 4->"Сервисы"; 7->"Действия"; else->titles[id] },maxLines=1)})
+            Column(Modifier.fillMaxSize()) {
+                if(!keyboardOpen)ControlBrandHeader(s)
+                Row(Modifier.weight(1f)) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.background) {
+                        Column(Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            railPages.forEach { id ->
+                                NavigationRailItem(selected=navigation.tab==railPages.indexOf(id), onClick={navigate(id)},
+                                    icon={Icon(icons[id],titles[id])},label={Text(when(id) { 4->"Сервисы"; 7->"Действия"; else->titles[id] },maxLines=1)})
+                            }
                         }
                     }
-                }
-                pageState.SaveableStateProvider(page) {
-                    if(page==2) ChatScreen(s,Modifier.weight(1f),{navigate(13)},{navigate(8)},{navigate(1)})
-                    else Body(Modifier.weight(1f),s,page,theme,onTheme,navigate,closeReport)
+                    pageState.SaveableStateProvider(page) {
+                        if(page==2) ChatScreen(s,Modifier.weight(1f),{navigate(13)},{navigate(8)},{navigate(1)})
+                        else Body(Modifier.weight(1f),s,page,theme,onTheme,navigate,closeReport)
+                    }
                 }
             }
         }else{
             // Four stable destinations avoid cramped labels and tiny touch targets
             // on narrow phones. Remaining sections stay one tap away in Menu.
             val mainPages=ControlNavigation.roots
-            Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
-                if (!keyboardOpen) NavigationBar(containerColor=MaterialTheme.colorScheme.surfaceContainerLow) {
+            Scaffold(containerColor=MaterialTheme.colorScheme.background,topBar={if(!keyboardOpen)ControlBrandHeader(s)},bottomBar={
+                if (!keyboardOpen) NavigationBar(containerColor=MaterialTheme.colorScheme.background) {
                     mainPages.forEach { id ->
                         NavigationBarItem(
                             selected=navigation.tab==mainPages.indexOf(id),
@@ -1182,11 +1188,8 @@ private fun observationTime(value: String): String =
         ) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if(page==0)"PHANTOM CONTROL" else titles[page],
+                    Text(if(page==0)"Центр управления" else titles[page],
                         style=MaterialTheme.typography.headlineMedium)
-                }
-                IconButton(onClick={s.refresh()},enabled=!s.busy&&!s.refreshing&&s.connected) {
-                    Icon(Icons.Filled.Refresh,"Обновить")
                 }
             }
             if(s.busy||s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())

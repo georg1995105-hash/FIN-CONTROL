@@ -5,8 +5,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -227,7 +225,8 @@ import androidx.compose.ui.unit.dp
     }
     val inputLimit=chatInputLimit(snapshot?.features.orEmpty())
     val inputFits=chatInputFits(state.chatDraft,inputLimit)
-    val developmentHandoff=prepareDevelopmentHandoff(state.chatDraft,state.chatParent?.title,state.chatParent?.result)
+    val developmentHandoffLimit=developmentInputLimit(snapshot?.features.orEmpty())
+    val developmentHandoff=prepareDevelopmentHandoff(state.chatDraft,state.chatParent?.title,state.chatParent?.result,developmentHandoffLimit)
     val known=(snapshot?.tasks.orEmpty()+state.historyPages.flatMap{it.tasks}+state.dialogMessages.flatMap{it.tasks}).distinctBy{it.id}.associateBy{it.id}
     var lastAttempt by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.pendingChat) { state.pendingChat?.let{lastAttempt=it} }
@@ -245,13 +244,10 @@ import androidx.compose.ui.unit.dp
     }
     Column(modifier.fillMaxSize().imePadding().padding(horizontal=16.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+        FlowRow(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(0.dp),
             horizontalArrangement=Arrangement.SpaceBetween) {
             TextButton(onClick=onHistory) { Text("История") }
             TextButton(onClick={state.openHistory("chat")},enabled=editable) { Text("Вся история") }
-            IconButton(onClick=state::refresh,enabled=!state.busy && !state.refreshing && state.connected) {
-                Icon(Icons.Filled.Refresh,"Обновить")
-            }
             TextButton(onClick={lastAttempt=null;state.selectConversation(null)},enabled=editable && state.pendingChat==null) { Text("Новый диалог") }
         }
         Text("Чат",style=MaterialTheme.typography.headlineMedium)
@@ -299,8 +295,8 @@ import androidx.compose.ui.unit.dp
         FlowRow(Modifier.fillMaxWidth()) {
             TextButton(onClick={
                 val handoff=developmentHandoff.text
-                if(handoff.length<=4000) { state.handoffToDevelopment(handoff);onCodex() }
-            },enabled=editable && developmentHandoff.text.length in 1..4000) {
+                if(developmentInputFits(handoff,developmentHandoffLimit)) { state.handoffToDevelopment(handoff);onCodex() }
+            },enabled=editable && developmentHandoff.text.isNotBlank() && developmentInputFits(developmentHandoff.text,developmentHandoffLimit)) {
                 Text(if(!developmentHandoff.reduced)"Передать в Codex" else if(developmentHandoff.draftExcerpt)"Передать выдержку черновика в Codex" else if(developmentHandoff.draftOnly)"Передать черновик в Codex" else "Передать выдержку в Codex")
             }
             TextButton(onClick={state.chooseExecutor("diagnose","local-readonly");onDiagnosis()},enabled=editable &&

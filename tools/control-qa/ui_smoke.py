@@ -136,6 +136,22 @@ def wait_task(title,limit=30):
         time.sleep(.3)
     raise AssertionError('Fixture never received: '+title)
 
+def capture_frame_observation(name):
+    # Native HWUI counters from this uninterrupted process window. Emulator
+    # scheduling is not a physical-device performance or release acceptance.
+    raw=adb('shell','dumpsys','gfxinfo',PKG).decode(errors='replace')
+    (OUT/(name+'.txt')).write_text(raw)
+    frames=re.search(r'^Total frames rendered: (\d+)\s*$',raw,re.M)
+    janky=re.search(r'^Janky frames: (\d+) \(([0-9.]+)%\)',raw,re.M)
+    assert frames is not None and int(frames[1])>0, 'Native rendering counters unavailable'
+    assert janky is not None, 'Native jank counters unavailable'
+    (OUT/(name+'.json')).write_text(json.dumps({
+        'source_sha':os.environ.get('GITHUB_SHA'),'package':PKG,
+        'scope':'Android emulator: chat input, polling, conversation and model selection',
+        'total_frames':int(frames[1]),'janky_frames':int(janky[1]),'janky_percent':float(janky[2]),
+        'physical_device_acceptance':False,'performance_threshold_passed':None,
+        'notes':'Native counters only; no invented frame timings or physical-device claim.'},indent=2))
+
 def screenshot(name):
     (OUT/(name+'.png')).write_bytes(adb('exec-out','screencap','-p'))
 
@@ -231,7 +247,10 @@ try:
     if form_factor=='tablet':
         # Regression gate: missing root Surface previously showed the dark
         # Android window behind a light MaterialTheme, making text unreadable.
-        gutter,panel=tablet_light_colors(adb('exec-out','screencap',timeout=40),width=width,height=height)
+        heading=node('Состояние CONTROL')
+        _,panel_top,_,panel_bottom=map(int,re.findall(r'\d+',heading.get('bounds')))
+        gutter,panel=tablet_light_colors(adb('exec-out','screencap',timeout=40),width=width,height=height,
+            panel_y=(panel_top+panel_bottom)//2)
         assert gutter=={(247,248,250)} and panel=={(233,235,239)}, (
             f'Wrong tablet palette in light auto theme, gutter {gutter}, first panel {panel}')
         (OUT/'tablet-background.txt').write_text(f'light auto: gutter {gutter}, first panel {panel}\n')
@@ -437,6 +456,7 @@ try:
     enter('Сообщение','qa_follow_up');node('Черновик сохранён')
     adb('shell','am','force-stop',PKG);start()
     tap('Чат');node('Продолжение: qa_chat_one');node('qa_follow_up');node('Черновик сохранён')
+    adb('shell','dumpsys','gfxinfo',PKG,'reset')
     tap('Отправить')
     assert wait_task('qa_follow_up')['parent_id']==wait_task('qa_chat_one')['id']
     assert wait_task('qa_follow_up')['model']=='codex:fixture-01/ultra'
@@ -477,6 +497,7 @@ try:
     node_scrolling('Формат ответа')
     node_scrolling('Копировать',enabled=True)
     screenshot('21-chat-markdown')
+    capture_frame_observation('frames-chat-model-poll')
     # Negotiate indexed conversation metadata after the legacy continuation scenario.
     with server.lock:server.dialogs_enabled=True
     node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
@@ -738,6 +759,42 @@ try:
     node_scrolling('LONG_END',contains=True)
     with server.lock:server.online=True
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    # Native handoff of the entire long answer into the registered development
+    # form, durable restart, all approved files, one synthetic admission and CI.
+    with server.lock:server.development_enabled=True
+    tap('Обновить');tap('Чат')
+    if find_node(dump(),'Диалоги') is not None:tap('Чат')
+    node_scrolling('Передать в Codex',enabled=True);tap('Передать в Codex')
+    node_scrolling('Тестовый проект',reverse=True,enabled=True);tap('Тестовый проект')
+    expected_development='Предыдущий вопрос:\nqa_long_answer\n\nПредыдущий ответ:\n'+expected
+    node_scrolling('Что необходимо разработать или исправить',enabled=True)
+    tap('Что необходимо разработать или исправить');wait_editor(expected_development)
+    if keyboard_visible():adb('shell','input','keyevent','4')
+    time.sleep(1)  # Allow the encrypted draft write to settle before process death.
+    adb('shell','am','force-stop',PKG);start()
+    node_scrolling('Тестовый проект',reverse=True,enabled=True);tap('Тестовый проект')
+    node_scrolling('Что необходимо разработать или исправить',enabled=True)
+    tap('Что необходимо разработать или исправить');wait_editor(expected_development)
+    if keyboard_visible():adb('shell','input','keyevent','4')
+    node_scrolling('Поручить разработку',enabled=True);tap('Поручить разработку')
+    node_scrolling('GitHub Actions: проверка точного коммита пройдена. PR ожидает ревью')
+    with server.lock:
+        assert len(server.development_requests)==1
+        admission=next(iter(server.development_requests.values()))
+        assert admission['request']==expected_development
+        assert admission['paths']==['src/file'+str(n)+'.kt' for n in range(7)]
+    screenshot('37-development-long-handoff')
+    # A legacy server limit blocks a new send while retaining the complete draft.
+    with server.lock:server.development_extended=False
+    node_scrolling('Обновить ход разработки',reverse=True,enabled=True);tap('Обновить ход разработки')
+    node_scrolling('Этот сервер принимает до 4000 символов и 32 КиБ. Полный черновик сохранён.',reverse=True)
+    assert find_node(dump(),'Поручить разработку',actionable=True) is None
+    node_scrolling('Что необходимо разработать или исправить',reverse=True,enabled=True)
+    tap('Что необходимо разработать или исправить');wait_editor(expected_development)
+    if keyboard_visible():adb('shell','input','keyevent','4')
+    screenshot('38-development-legacy-limit')
+    with server.lock:assert len(server.development_requests)==1
+    tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     with server.lock:
         server.builtins_enabled=True
         native_task_count=len(server.tasks)
@@ -760,12 +817,16 @@ try:
     screenshot('36-native-builtins-offline')
     with server.lock:server.online=True
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
+    # Finish the prior refresh before revocation. Capture the actual enabled
+    # control once; a foreground poll may lock it before a second lookup.
+    refresh_control=node('Обновить',enabled=True)
     with server.lock:
         revoke_request_start=len(server.requests)
         server.token=None
-    # The existing foreground poll (or the already in-flight refresh) can
-    # observe revocation before another button tap. The locked UI correctly
-    # disables refresh; verify the actual response and lock, not a second tap.
+    x1,y1,x2,y2=map(int,re.findall(r'\d+',refresh_control.get('bounds')))
+    adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+    # Either the native tap or an earlier foreground poll must observe the
+    # real401 and lock the UI. Never wait for the locked control to re-enable.
     node('Сеанс истёк или отозван. Подключитесь снова.')
     with server.lock:
         assert any(row['method']=='GET' and row['path']=='/v1/status' and row['status']==401

@@ -29,7 +29,7 @@ internal data class PendingRequest(
 /** Text and conversation identity live in the same encrypted record as the outbox. */
 internal data class DevelopmentDraft(val text:String="",val profile:String?=null,val paths:List<String> = emptyList()) {
     init {
-        require(text.length<=4000 && (profile==null || profile.length in 1..200) && paths.size<=30 &&
+        require(developmentInputFits(text) && (profile==null || profile.length in 1..200) && paths.size<=30 &&
             paths.distinct().size==paths.size && paths.all{it.length in 1..280 && !it.startsWith('/') && ".." !in it})
     }
 }
@@ -40,7 +40,7 @@ internal data class DraftTexts(val task:String="",val chat:String="",val taskKin
     init {
         require(task.length<=4000&&chatInputFits(chat))
         require(listOfNotNull(taskKind,taskModel,chatModel).all{it.length in 1..200})
-        require(development.size<=12 && development.keys.all{Regex("[a-z][a-z0-9-]{0,39}").matches(it)} && codexHandoff.length<=4000)
+        require(development.size<=12 && development.keys.all{Regex("[a-z][a-z0-9-]{0,39}").matches(it)} && developmentInputFits(codexHandoff))
         require(navigation.length<=512)
     }
     fun withChoice(kind:String,model:String)=if(kind=="chat")copy(chatModel=model) else copy(taskKind=kind,taskModel=model)

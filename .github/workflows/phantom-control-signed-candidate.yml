@@ -2,7 +2,7 @@ name: PHANTOM CONTROL signed candidate
 on:
   push:
     branches: [work/phantom-control-20261128]
-    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py", "tools/select_phantom_control_previous.py", "tools/test_select_phantom_control_previous.py", "tools/verify_phantom_control_device.py", "tools/control-qa/device_rotation.py", "app/**"]
+    paths: [".github/workflows/phantom-control-signed-candidate.yml", "docs/phantom-control-signing.sha256", "tools/verify_phantom_control_release.py", "tools/test_verify_phantom_control_release.py", "tools/select_phantom_control_previous.py", "tools/test_select_phantom_control_previous.py", "tools/verify_phantom_control_device.py", "tools/control-qa/device_rotation.py", "app/**"]
   workflow_dispatch:
 concurrency:
   group: phantom-control-signed-${{ github.ref }}
@@ -22,6 +22,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Verify native ELF acceptance helper
+        run: python3 -B -m unittest discover -s tools -p test_verify_phantom_control_release.py
       - name: Reuse unsigned artifact for a signing-only retry
         id: reuse
         env:

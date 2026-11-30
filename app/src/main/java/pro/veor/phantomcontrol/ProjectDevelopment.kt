@@ -4,6 +4,11 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val MAX_DEVELOPMENT_INPUT_CHARS=16*1024
+internal fun developmentInputFits(text:String,limit:Int=MAX_DEVELOPMENT_INPUT_CHARS)=chatInputFits(text,limit)
+internal fun developmentInputLimit(features:Set<String>)=
+    if("development_long_inputs_v1" in features)MAX_DEVELOPMENT_INPUT_CHARS else 4000
+
 internal data class DevelopmentProject(val id: String, val base: String?, val paths: List<String>)
 internal data class DevelopmentLimits(val requestChars: Int = 900, val sourcePaths: Int = 6)
 internal data class DevelopmentCatalog(val projects: List<DevelopmentProject>,
@@ -38,11 +43,13 @@ internal fun JSONObject.readDevelopmentCatalog(instance: String): DevelopmentCat
     require(getString("instance_id") == instance)
     val rows = getJSONArray("projects")
     require(rows.length() in 1..12)
-    val advertised=optJSONObject("limits")
+    val extended=optJSONObject("extended_limits")
+    val advertised=extended ?: optJSONObject("limits")
     val limits=if(advertised==null) DevelopmentLimits() else {
-        require(advertised.getInt("version")==2)
+        require(advertised.getInt("version")==if(extended==null)2 else 3)
+        if(extended!=null)require(advertised.getInt("request_wire_bytes")==MAX_CHAT_INPUT_WIRE_BYTES)
         DevelopmentLimits(advertised.getInt("request_chars"),advertised.getInt("source_paths")).also {
-            require(it.requestChars in 1..4000 && it.sourcePaths in 1..30)
+            require(it.requestChars in 1..(if(extended==null)4000 else MAX_DEVELOPMENT_INPUT_CHARS) && it.sourcePaths in 1..30)
         }
     }
     return DevelopmentCatalog(List(rows.length()) { i ->
@@ -85,7 +92,7 @@ internal fun JSONObject.readDevelopmentJobs(instance: String): List<DevelopmentJ
 internal fun DevelopmentRequest.validate() {
     require(UUID.fromString(id).toString() == id && devProjectId.matches(project) &&
         devSha.matches(base) && devProfile.matches(profile) && prompt.isNotBlank() &&
-        prompt.length <= 4000 && paths.size in 1..30 && paths.distinct().size == paths.size)
+        developmentInputFits(prompt) && paths.size in 1..30 && paths.distinct().size == paths.size)
 }
 
 internal fun JSONObject.readDevelopmentReceipt(id: String): DevelopmentReceipt {
