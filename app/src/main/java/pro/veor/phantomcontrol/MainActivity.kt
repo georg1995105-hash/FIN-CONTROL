@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -470,10 +471,12 @@ internal class ControlState(application:Application) : AndroidViewModel(applicat
     }
     fun hasPendingDevelopment(project:String):Boolean = pendingDevelopment?.project==project
     fun cancelDevelopment(job:DevelopmentJob) {
-        if(busy || !connected || stale || !developmentJobsFresh || !job.canCancel() ||
-            snapshot?.features?.contains("development_cancel_v1")!=true)return
+        val stopCiRepair=job.canStopCiRepair()
+        val feature=if(stopCiRepair)"development_ci_repair_v1" else "development_cancel_v1"
+        if(busy || !connected || stale || !developmentJobsFresh ||
+            (!job.canCancel() && !stopCiRepair) || snapshot?.features?.contains(feature)!=true)return
         runWork {
-            val receipt=repository.cancelDevelopment(job.id)
+            val receipt=repository.cancelDevelopment(job.id,stopCiRepair)
             developmentJobs=developmentJobs.map{current->if(current.id==job.id)
                 current.copy(state=receipt.state,commit=receipt.commit,cancelRequested=receipt.cancelRequested) else current}
             try{refreshDevelopmentJobsIfDue(force=true)}
@@ -1206,7 +1209,7 @@ private fun observationTime(value: String): String =
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(if(page==0)"Центр управления" else titles[page],
-                        style=MaterialTheme.typography.headlineMedium)
+                        style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
                 }
             }
             if(s.busy||s.refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())

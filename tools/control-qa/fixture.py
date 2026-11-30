@@ -86,7 +86,7 @@ class Fixture(ThreadingHTTPServer):
         self.prefix=prefix
         self.dialogs_enabled=False;self.dialog_meta={};self.dialog_changes={};self.dialog_change_ids=[];self.fail_dialog_ack_once=False
         self.work_enabled=False;self.lock=threading.Lock();self.code=None;self.token=None;self.tasks={};self.instance_id=str(uuid.uuid4());self.online=True;self.drop_once=False
-        self.development_enabled=False;self.development_extended=True;self.development_jobs={};self.development_requests={};self.development_cancels=[]
+        self.development_enabled=False;self.development_extended=True;self.development_jobs={};self.development_requests={};self.development_cancels=[];self.development_ci_stops=[]
         self.codex_allowed=False;self.long_inputs_enabled=False;self.requests=[];self.builtins_enabled=False
         self.chat_models=list(CHAT_MODELS)
         self.projects=[{'id':'fixture','name':'Тестовый проект','repository':'qa/project'}]
@@ -198,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.panel_feature:status['features'].append('quick_actions_v4')
                 if self.server.dialogs_enabled:status['features'].append('conversation_index_v1')
                 if self.server.development_enabled:
-                    status['features'].extend(('project_development_v1','development_cancel_v1'))
+                    status['features'].extend(('project_development_v1','development_cancel_v1','development_ci_repair_v1'))
                     if self.server.development_extended:status['features'].append('development_long_inputs_v1')
                 if self.server.work_enabled:
                     status['features'].append('task_envelope_v1')
@@ -413,8 +413,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.quick_runs[ident]=run
                 return self.respond(200,{**projected_run(ident,run),'replayed':False})
             if self.path=='/v1/projects/development/cancel' and self.server.development_enabled:
-                if set(b)!={'id','instance_id'} or b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
+                if set(b) not in ({'id','instance_id'},{'id','instance_id','scope'}) or b.get('instance_id')!=self.server.instance_id:return self.respond(409,{})
                 job=self.server.development_jobs.get(b['id'])
+                if b.get('scope')=='ci_repair' and job is not None and job['state']=='prepared' and job.get('publication',{}).get('state')=='draft_pr':
+                    job['cancel_requested']=True;self.server.development_ci_stops.append(b['id'])
+                    return self.respond(200,{key:job[key] for key in ('id','state','commit','cancel_requested')})
+                if b.get('scope') not in (None,'ci_repair'):return self.respond(400,{})
                 if job is None or job['state'] not in ('queued','running','cancelled'):return self.respond(409,{})
                 self.server.development_cancels.append(b['id'])
                 if job['state']=='queued':job['state']='cancelled'

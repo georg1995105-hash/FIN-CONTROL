@@ -172,9 +172,11 @@ class ControlApi private constructor(origin: String, internal val token: String?
     internal fun submitDevelopment(instance: String, draft: DevelopmentRequest): DevelopmentReceipt =
         request("/v1/projects/development/jobs", draft.jsonBody(instance))
             .readDevelopmentReceipt(draft.id)
-    internal fun cancelDevelopment(instance: String, id: String): DevelopmentReceipt {
+    internal fun cancelDevelopment(instance: String, id: String, stopCiRepair:Boolean=false): DevelopmentReceipt {
         require(UUID.fromString(id).toString()==id)
-        return request("/v1/projects/development/cancel",JSONObject().put("instance_id",instance).put("id",id))
+        val body=JSONObject().put("instance_id",instance).put("id",id)
+        if(stopCiRepair)body.put("scope","ci_repair")
+        return request("/v1/projects/development/cancel",body)
             .readDevelopmentReceipt(id).also{require(it.cancelRequested)}
     }
 

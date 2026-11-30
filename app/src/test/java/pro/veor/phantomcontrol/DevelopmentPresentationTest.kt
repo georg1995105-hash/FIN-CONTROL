@@ -56,4 +56,12 @@ class DevelopmentPresentationTest {
         assertTrue(work.copy(evidence=listOf(WorkEvidence("publication",state="draft_pr",ci="passed")))
             .progressLabel().contains("пройдена"))
     }
+    @Test fun stopCiRepairPreservesDraftInsteadOfClaimingItsCancellation() {
+        assertTrue(running.canStopCiRepair());assertFalse(running.canCancel())
+        val stopped=running.copy(cancelRequested=true)
+        assertFalse(stopped.canStopCiRepair());assertTrue(stopped.needsProgressPolling())
+        assertEquals(running.progressLabel(),stopped.progressLabel())
+        assertFalse(passed.canStopCiRepair());assertFalse(quarantine.canStopCiRepair())
+        assertFalse(running.copy(state="needs_review").canStopCiRepair())
+    }
 }

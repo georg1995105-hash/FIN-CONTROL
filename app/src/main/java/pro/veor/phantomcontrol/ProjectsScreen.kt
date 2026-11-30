@@ -166,6 +166,9 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
     }
     val browser=LocalUriHandler.current
     ControlCard("Самостоятельная разработка", "Поручение выполняется сервером независимо от открытого приложения") {
+        TextButton(onClick = state::refreshDevelopment, enabled = canRequest) {
+            Text("Обновить ход разработки")
+        }
         if (state.developmentCatalog == null) {
             Text("Каталог исполнителей ещё не получен. Обновите ход разработки.")
         } else if (registered == null) {
@@ -224,9 +227,6 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
                 }
             }
         }
-        TextButton(onClick = state::refreshDevelopment, enabled = canRequest) {
-            Text("Обновить ход разработки")
-        }
         if (!state.developmentJobsFresh || state.stale)
             Text("Состояния разработки ещё не подтверждены.", style=MaterialTheme.typography.bodySmall)
         state.developmentJobs.take(6).forEach { job ->
@@ -239,6 +239,13 @@ internal fun DevelopmentSection(state: ControlState, project: Project, canReques
                             Text("Отменить поручение Codex")
                         }
                     }
+                    if(state.snapshot?.features?.contains("development_ci_repair_v1")==true && job.canStopCiRepair()) {
+                        TextButton(onClick={state.cancelDevelopment(job)},enabled=canRequest && state.developmentJobsFresh) {
+                            Text("Остановить автодоработку")
+                        }
+                    }
+                    if(job.state=="prepared" && job.cancelRequested)
+                        Text("Автодоработка остановлена; существующий PR сохранён.",style=MaterialTheme.typography.bodySmall)
                     job.commit?.let { Text("Git: " + it.take(12), style=MaterialTheme.typography.bodySmall) }
                     job.pullRequestUrl?.let { url ->
                         TextButton(onClick = { browser.openUri(url) }, enabled = canRequest) {

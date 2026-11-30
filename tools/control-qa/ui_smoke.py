@@ -11,7 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from fixture import Fixture
 from device_rotation import verify_both_orientations
-from ui_nodes import find_node, focused_editor, selected_destination, scroll_gesture
+from ui_nodes import find_node, focused_editor, selected_destination, scroll_gesture, keyboard_input_visible
 from screen_pixels import tablet_light_colors
 
 PKG='pro.veor.phantomcontrol'
@@ -180,14 +180,18 @@ def keyboard_visible():
 
 def verify_chat_keyboard():
     tap('Чат')
-    adb('shell','settings','put','secure','show_ime_with_hard_keyboard','1')
     try:
         tap('Сообщение')
         wait_editor()
+        # Set this after the accessibility automation's editor lookup. Android15
+        # evidence showed the IME observer still at FALSE after the old order.
+        # Do not launch another UIAutomator dump before the native capture.
+        adb('shell','settings','put','secure','show_ime_with_hard_keyboard','1')
+        assert adb('shell','settings','get','secure','show_ime_with_hard_keyboard').strip()==b'1'
         deadline=time.monotonic()+12
-        while not keyboard_visible() and time.monotonic()<deadline:
+        while not keyboard_input_visible(adb('shell','dumpsys','input_method')) and time.monotonic()<deadline:
             time.sleep(.3)
-        assert keyboard_visible(), 'Android keyboard did not open for the chat editor'
+        assert keyboard_input_visible(adb('shell','dumpsys','input_method')), 'Android IME input view did not open for the chat editor'
         # Service intent alone is not proof that the actual IME surface was
         # drawn. Retain the native window/insets evidence for visual review.
         time.sleep(1)
@@ -812,6 +816,14 @@ try:
     screenshot('42-development-ci-unified-history')
     tap('Codex')
     node_scrolling('Тестовый проект',reverse=True,enabled=True);tap('Тестовый проект')
+    node_scrolling('Остановить автодоработку',enabled=True);tap('Остановить автодоработку')
+    node_scrolling('Автодоработка остановлена; существующий PR сохранён.')
+    with server.lock:
+        assert server.development_ci_stops==[admission['request_id']]
+        assert server.development_jobs[admission['request_id']]['state']=='prepared'
+        assert server.development_jobs[admission['request_id']]['publication']['state']=='draft_pr'
+        assert len(server.development_requests)==1
+    screenshot('43-development-ci-stop-preserves-pr')
     # A legacy server limit blocks a new send while retaining the complete draft.
     with server.lock:server.development_extended=False
     node_scrolling('Обновить ход разработки',reverse=True,enabled=True);tap('Обновить ход разработки')
@@ -831,7 +843,7 @@ try:
         before_cancel_tasks=len(server.tasks)
     node_scrolling('Обновить ход разработки',reverse=True,enabled=True);tap('Обновить ход разработки')
     node_scrolling('Отменить поручение Codex',enabled=True);tap('Отменить поручение Codex')
-    node_scrolling('Поручение отменено — дальнейшая публикация не запускалась')
+    node_scrolling('Поручение отменено — дальнейшие вызовы и публикации не запланированы')
     with server.lock:
         assert server.development_cancels==[cancel_id]
         assert server.development_jobs[cancel_id]['state']=='cancelled'
@@ -840,14 +852,19 @@ try:
     screenshot('39-development-cancel-confirmed')
     adb('shell','am','force-stop',PKG);start()
     node_scrolling('Тестовый проект',reverse=True,enabled=True);tap('Тестовый проект')
-    node_scrolling('Поручение отменено — дальнейшая публикация не запускалась')
+    node_scrolling('Поручение отменено — дальнейшие вызовы и публикации не запланированы')
     with server.lock:assert server.development_cancels==[cancel_id]
     screenshot('40-development-cancel-after-restart')
     tap('Главная');node_scrolling('Обновить',reverse=True,enabled=True);tap('Обновить')
     with server.lock:
         server.builtins_enabled=True
         native_task_count=len(server.tasks)
-    tap('Обновить');section('Быстрые действия')
+    tap('Обновить')
+    node_scrolling('Центр управления',reverse=True)
+    screenshot('44-connected-home')
+    node_scrolling('Быстрые действия')
+    screenshot('45-home-native-shortcuts')
+    section('Быстрые действия')
     node_scrolling('Штатные действия',reverse=True)
     node('MONITOR',enabled=True)
     assert find_node(dump(),'Исправить всё',actionable=True) is None, 'Unqualified repair became executable'

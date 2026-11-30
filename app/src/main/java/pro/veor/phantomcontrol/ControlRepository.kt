@@ -294,8 +294,9 @@ internal class ControlRepository private constructor(private val context:Context
             save(checkNotNull(record).copy(developmentPending=null))
         jobs
     }
-    suspend fun cancelDevelopment(id:String) = capabilityRequest("development_cancel_v1") { client,instance ->
-        client.cancelDevelopment(instance,id)
+    suspend fun cancelDevelopment(id:String,stopCiRepair:Boolean=false) = capabilityRequest(
+        if(stopCiRepair)"development_ci_repair_v1" else "development_cancel_v1") { client,instance ->
+        client.cancelDevelopment(instance,id,stopCiRepair)
     }
     suspend fun submitDevelopment(request: DevelopmentRequest) = capabilityRequest("project_development_v1") { client, instance ->
         val pending=PendingDevelopment(instance,request)

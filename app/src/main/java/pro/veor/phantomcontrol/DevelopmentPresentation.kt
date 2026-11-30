@@ -5,11 +5,13 @@ internal fun developmentLabel(state: String) = when (state) {
     "running" -> "Codex готовит изменения"
     "prepared" -> "Изменения подготовлены — проверка и публикация ещё не выполнены"
     "failed" -> "Не удалось подготовить изменения"
-    "cancelled" -> "Поручение отменено — дальнейшая публикация не запускалась"
+    "cancelled" -> "Поручение отменено — дальнейшие вызовы и публикации не запланированы"
     else -> "Требуется проверка результата"
 }
 
 internal fun DevelopmentJob.canCancel() = state in setOf("queued","running") && !cancelRequested
+internal fun DevelopmentJob.canStopCiRepair() = state=="prepared" && publicationState=="draft_pr" &&
+    ciState!="passed" && !cancelRequested
 
 internal fun DevelopmentJob.progressLabel(): String = if(cancelRequested && state=="running")
     "Отмена запрошена — ожидается безопасное завершение текущего вызова" else when(publicationState) {

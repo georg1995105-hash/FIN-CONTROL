@@ -1,8 +1,13 @@
 import unittest
 import xml.etree.ElementTree as ET
-from ui_nodes import find_node, focused_editor, selected_destination, scroll_gesture
+from ui_nodes import find_node, focused_editor, selected_destination, scroll_gesture, keyboard_input_visible
 
 class UiNodesTests(unittest.TestCase):
+    def test_ime_window_without_drawn_input_view_is_not_a_keyboard(self):
+        self.assertFalse(keyboard_input_visible(b'  mInputShown=true\n  mIsInputViewShown=false\n'))
+        self.assertFalse(keyboard_input_visible(b'  mInputShown=false\n  mIsInputViewShown=true\n'))
+        self.assertFalse(keyboard_input_visible(b'History: mInputShown=true\nHistory: mIsInputViewShown=true\n'))
+        self.assertTrue(keyboard_input_visible(b'  mInputShown=true\n  mIsInputViewShown=true\n'))
     def test_navigation_selection_uses_ancestor_without_tapping(self):
         root=ET.fromstring('<hierarchy><node selected="true"><node text="Главная" selected="false"/></node><node text="Меню" selected="false"/></hierarchy>')
         self.assertTrue(selected_destination(root,'Главная'))
