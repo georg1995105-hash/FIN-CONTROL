@@ -80,6 +80,7 @@ jobs:
           profile: ${{ matrix.profile }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
+          pre-emulator-launch-script: python3 tools/control-qa/configure_touch_avd.py
           script: CONTROL_QA_FORM_FACTOR=${{ matrix.form_factor }} python3 tools/control-qa/ui_smoke.py "$RUNNER_TEMP/control-qa/leaf.pem" "$RUNNER_TEMP/control-qa/leaf.key" app/build/outputs/apk/debug/app-debug.apk
       - name: Evidence only (never lab APK or certificate keys)
         if: always()
